@@ -10,6 +10,7 @@ pub mod agent;
 pub mod agent_gateway;
 pub mod ai_aliases;
 pub mod auth;
+pub mod billing;
 pub mod config;
 pub mod conversation;
 pub mod handlers;

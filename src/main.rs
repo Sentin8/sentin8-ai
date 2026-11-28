@@ -17,6 +17,7 @@ mod ai_aliases;
 #[allow(dead_code)]
 #[allow(dead_code)]
 mod auth;
+mod billing;
 #[allow(dead_code)]
 mod config;
 mod conversation;

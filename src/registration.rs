@@ -87,6 +87,9 @@ const SQL_3_AGENT_PLANE: &str = include_str!("../sql/v3_agent_plane.sql");
 /// rather than an edit to v3, because v3 is already recorded in
 /// `sys.vertical_migrations` and the runner skips a recorded version.
 const SQL_4_RESIDENCY: &str = include_str!("../sql/v4_residency.sql");
+/// v5 - cost attribution: `ai.price_book` + `ai.cost_ledger` (AI DESIGN.md
+/// §5, AIFIRST-9).
+const SQL_5_COST: &str = include_str!("../sql/v5_cost.sql");
 
 /// Serialize the utoipa OpenAPI spec (used for the `all` and `openapi` sections).
 
@@ -311,6 +314,11 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
                 version: 4,
                 name: "residency",
                 sql: SQL_4_RESIDENCY,
+            },
+            SqlMigration {
+                version: 5,
+                name: "cost",
+                sql: SQL_5_COST,
             },
         ],
         pg_roles: PG_ROLES,

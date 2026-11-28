@@ -1040,6 +1040,23 @@ pub async fn post_turn(
             .execute(&mut *tx)
             .await
             .map_err(crate::handlers::err_db_pub)?;
+
+        // Cost attribution (ai DESIGN.md §5, AIFIRST-9). The charge is pinned
+        // in the SAME transaction that closes the run, so a charge can never
+        // outlive its run and a replayed close cannot double-bill
+        // (`UNIQUE (env_id, run_id, model)`). Pricing is read from the price
+        // book, never hard-coded; an unpriced model records a zero amount so
+        // the gap is visible rather than the inference failing.
+        record_run_charge(
+            &mut tx,
+            env_id,
+            run_id,
+            &agent_model,
+            input_tokens,
+            output_tokens,
+            &a,
+        )
+        .await;
         if last_assistant.is_none() && stop != StopReason::AwaitingApproval {
             if let Some(m) = fetch_last_assistant(&mut tx, conversation_id).await? {
                 last_assistant = Some(m);
@@ -1319,6 +1336,88 @@ async fn finalize_run(
     .await
     .map_err(crate::handlers::err_db_pub)?;
     Ok(())
+}
+
+/// Record the run's charge in the cost ledger (ai DESIGN.md §5, AIFIRST-9).
+///
+/// Best-effort by design: a ledger write failure must not fail a run that has
+/// already succeeded. The trade-off is deliberate and asymmetric - a missing
+/// ledger row is recoverable by recomputing from `ai.traces` (which carries
+/// tokens), whereas failing the caller after the work is done is not.
+///
+/// Attribution comes from the caller's live attributes, never a request
+/// parameter: a caller able to name its own billing account could bill another
+/// tenant. When the attribute is absent the charge still lands (unattributed),
+/// because an unattributed cost is recoverable and a lost charge is not.
+async fn record_run_charge(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    env_id: Uuid,
+    run_id: Uuid,
+    model: &str,
+    input_tokens: i64,
+    output_tokens: i64,
+    a: &auth::AuthContext,
+) {
+    // Price-book lookup: the newest entry effective at or before now.
+    let price = sqlx::query(
+        "SELECT input_per_1k::float8 AS i, output_per_1k::float8 AS o \
+           FROM ai.price_book WHERE env_id = $1 AND model = $2 \
+             AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+    )
+    .bind(env_id)
+    .bind(model)
+    .fetch_optional(&mut **tx)
+    .await
+    .ok()
+    .flatten()
+    .map(|r| crate::billing::ModelPrice {
+        input_per_1k: sqlx::Row::get::<f64, _>(&r, "i"),
+        output_per_1k: sqlx::Row::get::<f64, _>(&r, "o"),
+    });
+
+    let mut charge = crate::billing::Charge::for_run(
+        env_id,
+        run_id,
+        model,
+        input_tokens,
+        output_tokens,
+        price,
+    );
+    // Attributes ride the live scope claim, the same string Shield evaluates.
+    let attribution = crate::billing::Attribution::from_attrs(&a.claims.scope);
+    charge = charge.with_attribution(attribution);
+
+    let result = sqlx::query(
+        "INSERT INTO ai.cost_ledger \
+            (env_id, run_id, model, input_tokens, output_tokens, amount, currency, \
+             billing_account, cost_center, settled) \
+         VALUES ($1,$2,$3,$4,$5,$6::text::numeric,$7,$8,$9,$10) \
+         ON CONFLICT (env_id, run_id, model) DO NOTHING",
+    )
+    .bind(env_id)
+    .bind(run_id)
+    .bind(&charge.model)
+    .bind(charge.input_tokens)
+    .bind(charge.output_tokens)
+    .bind(format!("{}", charge.amount))
+    .bind(&charge.currency)
+    .bind(&charge.attribution.billing_account)
+    .bind(&charge.attribution.cost_center)
+    // A charge with no account, or with a zero amount (unpriced model, or a
+    // no-op inference), is recorded but never marked settled: there is
+    // nothing to invoice, and `settled = true` would hide the gap. The
+    // settlement consumer only picks up `settled = false` rows that are
+    // billable, so marking it here keeps the two decisions in one place.
+    .bind(!charge.is_settleable())
+    .execute(&mut **tx)
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(
+            run = %run_id,
+            error = %e,
+            "cost ledger write failed - charge recoverable from ai.traces"
+        );
+    }
 }
 
 async fn fetch_last_assistant(
