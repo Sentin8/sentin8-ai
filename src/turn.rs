@@ -513,6 +513,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stop_reason_round_trips_through_from_str() {
+        // `from_str` is the inverse of `as_str` and is what the A2A projection
+        // parses a stored run with. A drift between them would mislabel every
+        // run's state.
+        let all = [
+            StopReason::Completed,
+            StopReason::MaxTurns,
+            StopReason::Budget,
+            StopReason::Cancelled,
+            StopReason::AwaitingApproval,
+            StopReason::Error,
+        ];
+        for r in all {
+            let parsed =
+                StopReason::from_str(r.as_str()).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(parsed, r, "{} must round trip", r.as_str());
+        }
+    }
+
+    #[test]
+    fn an_unknown_stop_reason_is_an_error_not_a_default() {
+        // Silently mapping an unrecognised value to Completed would report a
+        // failed run as a success to an external peer.
+        for bad in ["", "COMPLETED", "done", "success"] {
+            assert!(
+                StopReason::from_str(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn from_str_is_exactly_the_inverse_of_as_str() {
+        // Pin the mapping table, not just the round trip: a duplicated `as_str`
+        // value would round-trip for one variant and silently collapse two.
+        let pairs = [
+            ("completed", StopReason::Completed),
+            ("max_turns", StopReason::MaxTurns),
+            ("budget", StopReason::Budget),
+            ("cancelled", StopReason::Cancelled),
+            ("awaiting_approval", StopReason::AwaitingApproval),
+            ("error", StopReason::Error),
+        ];
+        for (s, want) in pairs {
+            assert_eq!(StopReason::from_str(s), Ok(want));
+            assert_eq!(want.as_str(), s);
+        }
+    }
+
+    #[test]
     fn stop_reason_strings_match_the_sql_check_constraint() {
         for (r, s) in [
             (StopReason::Completed, "completed"),
