@@ -6,6 +6,7 @@
 //! Library surface for Sentin8:AI - tests import service internals through
 //! this crate name (`sentin8_ai_server`), mirroring the post/cron pattern.
 
+pub mod a2a;
 pub mod agent;
 pub mod agent_gateway;
 pub mod ai_aliases;
@@ -19,6 +20,7 @@ pub mod handlers;
 pub mod jobs;
 pub mod mcp;
 pub mod memory;
+pub mod memory_consumer;
 pub mod metrics;
 pub mod policy;
 pub mod provider_routes;

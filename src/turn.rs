@@ -38,6 +38,27 @@ pub enum StopReason {
 }
 
 impl StopReason {
+    /// Parse the stored `stop_reason` value.
+    ///
+    /// The inverse of [`Self::as_str`], needed wherever a run row is projected
+    /// (the A2A view). An unrecognised value is an error rather than a
+    /// default: silently mapping it to `Completed` would report a failed run
+    /// as a success to an external peer.
+    ///
+    /// # Errors
+    /// The unknown value, for the caller to log.
+    pub fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "completed" => Ok(Self::Completed),
+            "max_turns" => Ok(Self::MaxTurns),
+            "budget" => Ok(Self::Budget),
+            "cancelled" => Ok(Self::Cancelled),
+            "awaiting_approval" => Ok(Self::AwaitingApproval),
+            "error" => Ok(Self::Error),
+            other => Err(format!("unknown stop_reason {other:?}")),
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             StopReason::Completed => "completed",

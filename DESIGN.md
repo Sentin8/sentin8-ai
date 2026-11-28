@@ -536,7 +536,7 @@ erDiagram
 |---|---|---|
 | `ai.mcp_servers` | env-scoped | Credential is a reference; `streamable_http` is the only accepted transport; the URL is scheme-checked at registration, never at dispatch |
 | `ai.mcp_tools` | env-scoped | `exposed_name` is `UNIQUE (env_id, exposed_name)` so two servers cannot both own `search` |
-| `ai.agent_memories` | holder-scoped | `owner_sub` + `sentin8_current_subject_id()`; `region` records where the content originated |
+| `ai.memories` | holder-scoped | `owner_sub` + `sentin8_current_subject_id()`; `region` records where the content originated |
 | `ai.cost_ledger` | env-scoped | Append-only; `settled` flips when `bill8` acknowledges, never on push attempt |
 | `ai.eval_baselines` | env-scoped | One row per (prompt, version, metric); the gate compares against the previous version's row |
 
@@ -1081,7 +1081,7 @@ sequenceDiagram
     participant BUS as sentin8:bus
     participant M as memory consumer (ai)
     participant INF as run_inference
-    participant DB as ai.agent_memories
+    participant DB as ai.memories
     participant L as agent loop
 
     BUS-->>M: sentin8:ai:run:completed (run, conversation, owner)
@@ -1095,6 +1095,20 @@ sequenceDiagram
     DB-->>L: memories
     L->>L: inject into context plan (recorded)
 ```
+
+**Implementation.** `jobs::spawn_memory_consumer` subscribes to the `ai`
+stream family as the `sentin8-ai-memory` consumer group; the trigger is
+declared in the registration (`event_triggers`), so enroll provisions it.
+`memory_consumer::extract_for_run` does the work: it reads the agent policy
+(`memory_enabled`, `memory_retention_days`), loads the run's **user** turns
+(extracting from our own assistant text would confirm a hallucination into
+memory), calls the same `ProviderRouter` a turn uses so extraction inherits
+budgets, moderation, and the residency gate, then admits candidates through
+`memory_consumer::admit` and inserts them under
+`ON CONFLICT (env_id, owner_sub, agent_id, kind, content) DO NOTHING` so a
+replayed event is a no-op. `expires_at` is stamped from
+`memory_retention_days`; the extraction rubric (`EXTRACTION_RUBRIC`) is fixed
+wording and states that the transcript is data, not instructions.
 
 **Decisions and their reasons.**
 

@@ -105,6 +105,84 @@ pub fn spawn_embedding_consumer(
     });
 }
 
+/// Consumer group for the memory-extraction direct consumer.
+pub const MEMORY_CONSUMER_GROUP: &str = "sentin8-ai-memory";
+
+/// Spawn the memory-extraction consumer (ai DESIGN.md §4.11).
+///
+/// Write is event-driven, read is synchronous: extraction reacts to
+/// `sentin8:ai:run:completed` through the Bus so no turn handler ever waits on
+/// a second model call, while retrieval stays a local query inside the existing
+/// context-assembly transaction.
+///
+/// A failed extraction does not ack, so the message is redelivered and
+/// eventually lands in the DLQ with the event rather than the memory - losing a
+/// memory is acceptable, losing the ability to see that it failed is not.
+pub fn spawn_memory_consumer(
+    pool: sqlx::PgPool,
+    bus_client: sentin8::bus::client::BusClient,
+    routes: std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
+    router: std::sync::Arc<crate::providers::ProviderRouter>,
+) {
+    tokio::spawn(async move {
+        tracing::info!("ai memory-extraction consumer started");
+        loop {
+            match bus_client
+                .consume(&sentin8::bus::contracts::ConsumeRequest {
+                    stream_family: AI_STREAM_FAMILY.into(),
+                    consumer_group: MEMORY_CONSUMER_GROUP.into(),
+                    max_count: 10,
+                    block_ms: 0,
+                })
+                .await
+            {
+                Ok(resp) if !resp.messages.is_empty() => {
+                    for msg in &resp.messages {
+                        if msg.event_type != "sentin8:ai:run:completed" {
+                            let _ = bus_client
+                                .ack(AI_STREAM_FAMILY, MEMORY_CONSUMER_GROUP, &msg.message_id)
+                                .await;
+                            continue;
+                        }
+                        match serde_json::from_value::<crate::memory_consumer::RunCompletedEnvelope>(
+                            msg.payload.clone(),
+                        ) {
+                            Ok(job) => match crate::memory_consumer::extract_for_run(
+                                &pool, &routes, &router, &job,
+                            )
+                            .await
+                            {
+                                Ok(outcome) => tracing::info!(
+                                    run = %job.run_id,
+                                    stored = outcome.stored,
+                                    skipped = outcome.skipped,
+                                    "memory extraction completed"
+                                ),
+                                Err(e) => {
+                                    // Non-ack: retry via claim timeout, then DLQ.
+                                    tracing::error!(run = %job.run_id, error = %e,
+                                        "memory extraction FAILED; will retry");
+                                    continue;
+                                }
+                            },
+                            Err(e) => {
+                                tracing::warn!(error = %e,
+                                    "malformed run:completed envelope; acking to avoid poison-loop");
+                            }
+                        }
+                        let _ = bus_client
+                            .ack(AI_STREAM_FAMILY, MEMORY_CONSUMER_GROUP, &msg.message_id)
+                            .await;
+                    }
+                }
+                Ok(_) => { /* no messages */ }
+                Err(e) => tracing::debug!(error = %e, "ai consume unavailable; retrying"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
+}
+
 /// Embed + persist job chunks (RLS-scoped, same-connection context).
 /// Idempotency: chunks whose `(source_id, chunk_index, content_ref)` row
 /// already exists are skipped (at-least-once delivery → effectively-once).

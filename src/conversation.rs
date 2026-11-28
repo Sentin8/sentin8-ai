@@ -467,6 +467,18 @@ pub async fn post_turn(
     // the deliverable is free text; Some means the final iteration must
     // return a value that satisfies it.
     let agent_output_schema: Option<serde_json::Value>;
+    // Origin region of this run's approved primary route, stamped onto any
+    // memory the run produces (ai DESIGN.md §4.11) so retrieval can enforce
+    // the same boundary.
+    // Initialised to None: if the loop never runs there is no approved route
+    // and therefore no origin region to record.
+    let mut primary_region: Option<String> = None;
+    // The agent's name, carried on `run:completed` so the memory consumer can
+    // apply that agent's policy without reading this service's tables.
+    let agent_id_used: String;
+    // The agent's id, so a memory learned in this run is attributed to the
+    // agent that learned it (DESIGN.md §4.11).
+    let agent_uuid: Option<Uuid>;
     let allowed: Vec<tools::ToolSpec>;
     let policy: turn::TurnPolicy;
 
@@ -515,6 +527,15 @@ pub async fn post_turn(
             StatusCode::CONFLICT,
             "conversation has no agent bound".into(),
         ))?;
+        agent_uuid = Some(agent_id);
+        // The agent's name travels on `run:completed` so the memory consumer
+        // can apply that agent's policy without reading this service's tables.
+        agent_id_used = sqlx::query_scalar("SELECT name FROM ai.agents WHERE id = $1")
+            .bind(agent_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(crate::handlers::err_db_pub)?
+            .unwrap_or_default();
         let next_turn_no: i32 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(turn), 0) + 1 FROM ai.runs WHERE conversation_id = $1",
         )
@@ -788,6 +809,9 @@ pub async fn post_turn(
             )
             .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
         }
+        // Approved origin region: stamped onto any memory this run produces so
+        // retrieval can enforce the same boundary (DESIGN.md §4.11).
+        primary_region = primary.region.clone();
 
         let client = reqwest::Client::new();
         let started = std::time::Instant::now();
@@ -1154,6 +1178,15 @@ pub async fn post_turn(
                 "run_id": run_id,
                 "conversation_id": conversation_id,
                 "stop_reason": stop.as_str(),
+                // Payload completeness (DESIGN.md §4.11): the memory consumer
+                // must act on this envelope alone - owner, agent, and origin
+                // region travel with the event rather than requiring a
+                // callback into this service.
+                "env_id": env_id,
+                "owner_sub": conversation_owner,
+                "agent_id": agent_uuid,
+                "agent_name": agent_id_used,
+                "region": primary_region,
             }),
         )
         .await?;
@@ -2586,6 +2619,11 @@ pub struct RunRecord {
     pub output_tokens: i64,
     pub context_plan: serde_json::Value,
     pub created_at: String,
+    /// The A2A projection of this run (ai DESIGN.md §4.13): state, whether a
+    /// peer must act, and whether the task is terminal. Generated from
+    /// `stop_reason` by `a2a::task_state_for`, so an external peer and an
+    /// internal reader cannot disagree about the state of the same run.
+    pub a2a: crate::a2a::TaskView,
 }
 
 /// `GET /v1/runs/{id}` - one run's record.
@@ -2638,6 +2676,15 @@ pub async fn get_run(
         created_at: r
             .get::<chrono::DateTime<chrono::Utc>, _>("created_at")
             .to_rfc3339(),
+        // The A2A projection is derived from the same row, so a peer and an
+        // internal reader cannot disagree about this run's state.
+        a2a: crate::a2a::TaskView::from_run(
+            r.get("id"),
+            r.get("conversation_id"),
+            r.get::<Option<String>, _>("stop_reason")
+                .and_then(|s| crate::turn::StopReason::from_str(&s).ok()),
+            r.get("iterations"),
+        ),
     }))
 }
 

@@ -10,6 +10,7 @@
 //! merge, middleware stack and PQ-TLS listener are owned by the shell. This
 //! binary supplies only its registration data, state and routes.
 
+mod a2a;
 mod admin_ui;
 mod agent;
 mod agent_gateway;
@@ -28,6 +29,7 @@ mod handlers;
 mod jobs;
 mod mcp;
 mod memory;
+mod memory_consumer;
 mod metrics;
 mod openapi;
 

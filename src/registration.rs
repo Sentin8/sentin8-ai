@@ -173,6 +173,15 @@ fn event_triggers() -> &'static [sentin8::registration::EventTriggerDecl] {
                 consumer_group: "sentin8-ai-maintenance",
                 retry: serde_json::json!({ "max_retries": 2, "backoff": "exponential" }),
             },
+            // Memory extraction (ai DESIGN.md §4.11): `run:completed` carries
+            // the owner, agent, and origin region, so the consumer extracts
+            // without calling back into this service.
+            sentin8::registration::EventTriggerDecl {
+                event_type: "sentin8:ai:run:completed",
+                target: serde_json::json!({ "kind": "direct", "consumer": "memory" }),
+                consumer_group: crate::jobs::MEMORY_CONSUMER_GROUP,
+                retry: serde_json::json!({ "max_retries": 3, "backoff": "exponential" }),
+            },
             // Agent turn trigger: an inbound event opens a turn instead of a
             // job. `target.kind: "agent"` is the declarative binding the
             // dispatcher routes to `POST /v1/conversations/{id}/turns`.
@@ -424,11 +433,6 @@ mod event_audit_tests {
             "delivered to the waiting client over SSE; no server-side consumer",
         ),
         (
-            "sentin8:ai:run:completed",
-            "consumed by the memory and cost planes once implemented; today \
-             informational, and nothing breaks while it is",
-        ),
-        (
             "sentin8:ai:mcp:server:updated",
             "tool-cache invalidation key; also delivered over MemBus",
         ),
@@ -437,6 +441,23 @@ mod event_audit_tests {
             "delivered to the client over SSE (bff family map); no in-service consumer",
         ),
     ];
+
+    #[test]
+    fn run_completed_is_consumed_by_the_memory_plane() {
+        // DESIGN.md §4.11: extraction is event-driven. If this trigger is
+        // absent the memory consumer never starts on a real event stream, and
+        // memory silently stops being written while retrieval still reads.
+        let t = event_triggers()
+            .iter()
+            .find(|t| t.event_type == "sentin8:ai:run:completed")
+            .expect("run:completed must have a declared consumer");
+        assert_eq!(t.consumer_group, crate::jobs::MEMORY_CONSUMER_GROUP);
+        assert_eq!(
+            t.target.get("kind").and_then(|k| k.as_str()),
+            Some("direct"),
+            "memory is a direct consumer - no Func module owns this reaction"
+        );
+    }
 
     #[test]
     fn every_declared_trigger_names_a_consumer_group() {

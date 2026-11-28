@@ -173,6 +173,14 @@ pub async fn build_state(
         Arc::clone(&route_cache),
         std::sync::Arc::clone(&router_arc),
     );
+    // Memory extraction (ai DESIGN.md §4.11): reacts to run:completed on the
+    // Bus, so no turn handler ever waits on the extractor.
+    crate::jobs::spawn_memory_consumer(
+        core.pool.clone(),
+        bus_client.clone(),
+        Arc::clone(&route_cache),
+        std::sync::Arc::clone(&router_arc),
+    );
     // Document pipeline - document.uploaded → Storage fetch →
     // chunk → embed → persist.
     crate::jobs::spawn_document_consumer(
@@ -371,6 +379,11 @@ pub fn routes(
         .route("/v1/compliance/ai-act", get(handlers::ai_act_evidence))
         .route("/v1/mcp/servers", get(handlers::list_mcp_servers))
         .route("/v1/mcp/servers/{name}", put(handlers::put_mcp_server))
+        // A2A: the generated Agent Card for a published agent (ai DESIGN.md
+        // §4.13). Generated from the live agent + prompt + tools + policy, never
+        // hand-written - a hand-written card can advertise a skill the agent
+        // cannot perform.
+        .route("/v1/a2a/agents/{name}/card", get(handlers::a2a_agent_card))
         // ── Sentin8:Policy admin API ( shared implementation,
         // one surface per service; handlers are generic over this AppState).
         .route(

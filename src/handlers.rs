@@ -3954,3 +3954,82 @@ pub async fn list_mcp_servers(
             .collect(),
     ))
 }
+
+/// `GET /v1/a2a/agents/{name}/card` - the generated A2A Agent Card
+/// (ai DESIGN.md §4.13, AIFIRST-7).
+///
+/// Generated from the rows that govern execution (agent, prompt version,
+/// bound tools, policy), so the card cannot advertise a capability the agent
+/// does not have. A hand-written card could.
+#[utoipa::path(
+    get,
+    operation_id = "a2a.agent.card",
+    path = "/v1/a2a/agents/{name}/card",
+    params(("name" = String, Path), ("target_env_id" = Option<String>, Query)),
+    responses((status = 200, description = "Generated Agent Card")),
+    security(("sentin8:ai:agent:read" = [])),
+    tag = "ai",
+)]
+pub async fn a2a_agent_card(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<TargetEnvQuery>,
+    Path(name): Path<String>,
+) -> Result<Json<crate::a2a::AgentCard>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require_policy(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("sentin8:ai:agent:read"),
+    )
+    .await?;
+    let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
+
+    let agent = sqlx::query(
+        "SELECT prompt_name, prompt_version, policy_name FROM ai.agents \
+          WHERE env_id = $1 AND name = $2 AND status = 'active'",
+    )
+    .bind(env_id)
+    .bind(&name)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(err_db)?
+    .ok_or((StatusCode::NOT_FOUND, format!("agent {name:?} not found")))?;
+
+    let tools: Vec<String> = sqlx::query_scalar(
+        "SELECT t.name FROM ai.tools t \
+           JOIN ai.agent_tools at ON at.tool_id = t.id \
+           JOIN ai.agents ag ON ag.id = at.agent_id \
+          WHERE ag.env_id = $1 AND ag.name = $2 AND t.enabled",
+    )
+    .bind(env_id)
+    .bind(&name)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(err_db)?;
+
+    let policy_name: String = sqlx::Row::get(&agent, "policy_name");
+    let confirmations: i64 = sqlx::query_scalar(
+        "SELECT jsonb_array_length(confirmation_classes)::bigint FROM ai.agent_policies \
+          WHERE env_id = $1 AND name = $2",
+    )
+    .bind(env_id)
+    .bind(&policy_name)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(err_db)?
+    .unwrap_or(0);
+    tx.commit().await.map_err(err_db)?;
+
+    let card = crate::a2a::agent_card(
+        &name,
+        &sqlx::Row::get::<String, _>(&agent, "prompt_name"),
+        sqlx::Row::get::<Option<i32>, _>(&agent, "prompt_version").unwrap_or(1),
+        &tools,
+        confirmations > 0,
+    )
+    .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    Ok(Json(card))
+}

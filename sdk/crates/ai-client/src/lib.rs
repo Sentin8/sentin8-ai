@@ -545,6 +545,8 @@ impl AiClient {
             let detail = resp.text().await.unwrap_or_default();
             return Err(AiError::Http(format!("status {status}: {detail}")));
         }
-        resp.json().await.map_err(|e| AiError::Decode(e.to_string()))
+        resp.json()
+            .await
+            .map_err(|e| AiError::Decode(e.to_string()))
     }
 }
