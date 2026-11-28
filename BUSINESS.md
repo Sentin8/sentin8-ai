@@ -126,6 +126,11 @@ value it delivers:
 | Auditability | Every run and tool call is journalled with the agent token identity (`act` chain), `arguments_hash`, status, approval, and duration |
 | Retention | History beyond the env policy window is archived to Storage; the conversation skeleton is retained |
 | Discovery | `GET /v1/tools` returns the tools the caller's permissions admit, so a UI can show what an agent may do |
+| External tool servers (MCP) | A tenant registers an external MCP server once; its tools become available to bound agents with the same schema validation, permission check, rate limit, PII stripping, and audit as native tools. Tool names are namespaced per server so two servers may both offer `search` |
+| Structured output | A prompt that declares an output schema produces a validated, parsed result on the agent path as well as the chat path; an unrepairable violation fails the turn with a named reason rather than returning unvalidated prose |
+| Resident data only | A provider declares the region it serves; an agent policy declares the regions its prompts may use; a request that would cross a forbidden border is refused with a message naming the provider and region, and a fallback provider is subject to the same rule |
+| Live turn progress | A running turn reports its iterations to the requesting user as they happen, and a paused turn reports the tool awaiting approval before it pauses |
+| Regulated action pauses | The A2A-facing view of a paused turn is an `AUTH_REQUIRED`-style task state, so an external partner sees a real human gate rather than a status string |
 
 ### 3.5 Operations
 
@@ -134,6 +139,11 @@ value it delivers:
 | Budgets admin | Env-wide (`'*'`) + per-feature caps with `reject`/`degrade`/`queue` enforcement |
 | DLQ | Failed summary/classification/document jobs land in `ai.dlq` for manual replay; embedding jobs retry via consumer redelivery; malformed payloads are acked (poison-pill guard) |
 | Evaluations | `POST /v1/evaluations/run` - synchronous inference per test case with assertion checks and score reporting |
+| Model-graded evaluation | A metric may be a rubric scored by a model, so quality on open-ended output is measurable rather than asserted; a trajectory metric scores the ordered tool path, making an agent change reviewable |
+| Prompt promotion gate | A prompt version is promoted only when it does not regress against the stored baseline for its metrics; a version that was never evaluated cannot be promoted |
+| Long-term memory | An approved-and-completed run may contribute durable facts to the owner's memory; a later conversation retrieves only what the same owner is entitled to see, bounded by policy and retention |
+| Cost attribution | Every run's charge is attributed to a billing account carried by the caller's identity and recorded in a ledger; settlement to the billing service is a separate, retryable step |
+| Regulatory evidence | An Annex-IV style evidence pack is assembled from live records (purpose, model identity and region, data governance, human oversight, accuracy, logging) rather than authored by hand |
 | Costs | `POST /v1/costs` - cost rollups attributed per `{env_id, feature, model}`; cost normalized per 1M tokens when the provider does not return explicit cost |
 | Traces | `GET /v1/traces` - trace lists (1-500); retention via Cron-bound archive + delete (`/v1/internal/traces/archive` proxy-back) |
 | Trace archive | Archive then delete cycle keeps the hot table bounded |
@@ -156,6 +166,7 @@ row exists for every completed or failed inference.
 | `sentin8:ai:agent:updated` | Agent or agent-policy change |
 | `sentin8:ai:approval:decided` | A human approved or denied a paused action |
 | `sentin8:ai:provider:updated` | Provider route change (also the route-cache invalidation key) |
+| `sentin8:ai:mcp:server:updated` | An external tool server was registered, refreshed, or disabled |
 | `sentin8:ai:{job_type}:job` | DLQ replay re-emits the job event |
 | Stat envelopes | Token usage, latency, cache hits, cost - fire-and-forget (a Stat outage never blocks inference) |
 
@@ -191,6 +202,11 @@ model-migration sweep (`POST /v1/internal/schedules/run`).
 15. **Retrieval is permission-filtered** - results never cross the caller's data scope.
 16. **No `unsafe` blocks in the service.**
 17. **Direct consumers over Func** - embedding/summary/document reactions are first-class concerns consumed from the service's own stream families; job envelopes are payload-complete (no callback fetches).
+18. **An external tool server is untrusted output** - an MCP tool result is capped and PII-stripped before it re-enters the transcript, exactly like a native tool result, and a tenant may not register a `stdio` server (that would be arbitrary process execution inside a platform service).
+19. **Residency fails closed** - a provider with no declared region cannot satisfy a policy that requires one, and a fallback route is gated by the same rule as the primary. Missing configuration never widens an obligation.
+20. **Structured output is a contract, not an aspiration** - when a prompt declares a schema, the agent path either returns validated structured content or fails the turn with a reason naming the violation; it never returns unvalidated prose silently.
+21. **Memory never crosses its origin** - a memory records the region of the conversation that produced it, and retrieval filters on it, so memory cannot smuggle content past the residency rule.
+22. **Evaluation is the only path to a prompt promotion** - a version without a baseline cannot be promoted, and the judge that scores it runs through the sanctioned inference path so it inherits budgets, moderation, and residency.
 
 ## 6. Target-User Roles & Use Cases
 

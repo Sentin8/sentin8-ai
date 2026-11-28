@@ -462,6 +462,108 @@ stateDiagram-v2
   and usage counters. A resumed approval never rewrites history: it opens
   the next iteration of the same run so the transcript stays linear.
 
+### 3.9 Capability tables (AI-first programme)
+
+The tables below extend the model for the capabilities described in §4.7-§4.13
+and §5. They follow the same rules as every other `ai` table: `env_id` is the
+sole tenant key, RLS is forced, and a holder-scoped table stamps `owner_sub`.
+
+```mermaid
+erDiagram
+    PROVIDERS ||--o{ MCP_SERVERS : "credential pattern"
+    MCP_SERVERS ||--o{ MCP_TOOLS : "discovered"
+    AGENTS ||--o{ AGENT_MEMORIES : "recalled for"
+    PROMPTS ||--o{ EVAL_BASELINES : "regressed against"
+    RUNS ||--o{ COST_LEDGER : "charged by"
+
+    MCP_SERVERS {
+        uuid id PK
+        uuid env_id
+        string name "unique per env"
+        string transport "streamable_http only"
+        string url "http only"
+        string auth_ref "secrets:// reference"
+        string tool_prefix "namespace"
+        int timeout_ms
+        bool enabled
+    }
+    MCP_TOOLS {
+        uuid id PK
+        uuid server_id FK
+        string name "server-local"
+        string exposed_name "prefix + name, unique per env"
+        jsonb input_schema "JSON Schema 2020-12"
+        bool enabled
+        timestamptz discovered_at "TTL refresh"
+    }
+    AGENT_MEMORIES {
+        uuid id PK
+        uuid env_id
+        string owner_sub "holder scope"
+        uuid agent_id FK
+        string kind "fact|preference|episode"
+        text content
+        vector embedding
+        uuid source_run_id "provenance"
+        numeric confidence
+        string region "residency of origin"
+        timestamptz expires_at "nullable"
+    }
+    COST_LEDGER {
+        uuid id PK
+        uuid env_id
+        uuid run_id FK
+        string billing_account "claim-sourced"
+        string model
+        bigint input_tokens
+        bigint output_tokens
+        numeric amount
+        string currency
+        bool settled "pushed to bill8"
+    }
+    EVAL_BASELINES {
+        uuid id PK
+        uuid env_id
+        string prompt_name
+        int prompt_version
+        string metric
+        numeric score
+        int cases_total
+    }
+```
+
+| Table | Tier | Notes |
+|---|---|---|
+| `ai.mcp_servers` | env-scoped | Credential is a reference; `streamable_http` is the only accepted transport; the URL is scheme-checked at registration, never at dispatch |
+| `ai.mcp_tools` | env-scoped | `exposed_name` is `UNIQUE (env_id, exposed_name)` so two servers cannot both own `search` |
+| `ai.agent_memories` | holder-scoped | `owner_sub` + `sentin8_current_subject_id()`; `region` records where the content originated |
+| `ai.cost_ledger` | env-scoped | Append-only; `settled` flips when `bill8` acknowledges, never on push attempt |
+| `ai.eval_baselines` | env-scoped | One row per (prompt, version, metric); the gate compares against the previous version's row |
+
+Two capabilities deliberately add **no** table:
+
+- **Residency** is a column on `ai.providers` (`region`) plus a list on
+  `ai.agent_policies` (`allowed_regions`). A separate rates table would be a
+  second place the truth could live, and the Shield context builder needs both
+  values as attributes, not as a join.
+- **A2A** is a projection: an external task is an `ai.runs` row, and its state
+  is the run's `stop_reason`. Materialising a parallel `a2a_tasks` table would
+  give the platform two owners of one lifecycle.
+
+**Why the MCP tool row is materialised, not discovered at dispatch.** The
+residency rule (§5) forbids a handler from making a cross-service call to
+answer a request, and the same reasoning governs tools: the model's tool list
+is assembled from local state. Discovery writes `ai.mcp_tools` on registration
+and on a TTL refresh; a dispatch reads the cached row and calls the server with
+the row's timeout. A server that dies therefore fails one dispatch, not every
+listing.
+
+**Why memory carries `region`.** A memory extracted from an EU conversation
+must not be retrieved into a call routed to a US provider (§5). Storing the
+origin region on the row makes that a predicate in the retrieval query rather
+than an inference from `source_run_id`, whose run may itself have been deleted
+by retention.
+
 ## 4. API Surface
 
 ### 4.1 Endpoint groups
@@ -738,6 +840,355 @@ The `env://` and `file://` forms exist so a developer can smoke-test without
 a secret store; both keep material outside the database but inside a
 process's reachable surface, so neither is a production posture.
 
+### 4.7 MCP egress - external tool servers as tools
+
+The tool registry accepts a fifth `kind`: `mcp_server`. An env registers an
+external Model Context Protocol server once, and its tools become available to
+every agent bound to them, with the same validation, rate-limit, PII-stripping,
+and audit treatment as a native tool.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Agent loop
+    participant G as agent_gateway
+    participant DB as ai.mcp_tools (cached)
+    participant S as MCP server (external)
+    participant SEC as Sentin8:Secrets
+
+    Note over DB: registration + TTL refresh (off the request path)
+    A->>G: dispatch(exposed_name, arguments)
+    G->>DB: load tool row (local read)
+    G->>G: validate_arguments(input_schema)
+    G->>G: rate_limit + budget gate
+    G->>SEC: resolve auth_ref (secrets://)
+    SEC-->>G: token / API key
+    G->>S: tools/call (timeout from row)
+    alt success
+        S-->>G: CallToolResult
+        G->>G: cap_result + strip_pii_deep
+        G-->>A: sanitized observation
+    else server error
+        S-->>G: tool-level error content
+        G-->>A: sanitized error (model sees it)
+    else transport failure
+        G-->>A: DispatchOutcome::Error
+    end
+    G->>DB: INSERT ai.tool_calls (name, args_hash, status, duration)
+```
+
+**Decisions and their reasons.**
+
+- **Namespacing is mandatory.** An MCP server's tool names are local to that
+  server; two servers both exposing `search` is the normal case. The exposed
+  name is `{server}__{tool}`. Collisions are rejected at registration by
+  `UNIQUE (env_id, exposed_name)`, not resolved by last-write-wins.
+- **Discovery is cached, never on the request path.** `tools/list` runs on
+  registration and on a TTL; the rows are what dispatch reads. This is the
+  AGENTS.md rule-3 pattern applied to a tool catalogue: the handler serves from
+  local state.
+- **The credential is a reference.** `auth_ref` is `secrets://...`, resolved
+  through the same path as a provider key (§4.6) and never persisted.
+- **A tool-level error is not a platform error.** Per the MCP contract, a
+  server that ran and failed returns content the model should see; a transport
+  failure is `DispatchOutcome::Error`. Collapsing the two would either hide
+  recoverable information from the model or feed transport noise into the
+  transcript.
+- **Sanitisation is unchanged.** `cap_result` then `strip_pii_deep`, exactly
+  as for native tools: an MCP server is a third-party data source and the
+  least trustworthy hop in the loop.
+- **`stdio` transport is not offered to tenants.** A tenant-authored MCP
+  server would be arbitrary process execution inside a platform service. Only
+  `streamable_http` is accepted; `stdio` exists solely for platform-internal
+  modules, which are not tenant-registerable. This is a security boundary, not
+  a missing feature.
+
+**Schema dialect.** MCP `inputSchema` is JSON Schema 2020-12; `tools::
+validate_arguments` already implements the subset the platform honours
+(`type`, `required`, `properties`, `additionalProperties`, array `items`). A
+schema using a construct outside that subset is rejected at registration with a
+message naming the construct, rather than silently under-validating at
+dispatch.
+
+**Endpoint group.**
+
+| Endpoint | Gate | Notes |
+|---|---|---|
+| `PUT /v1/mcp/servers/{name}` | `ai:tool:write` | Registers server + triggers discovery |
+| `GET /v1/mcp/servers` | `ai:tool:read` | Metadata only, never credentials |
+| `DELETE /v1/mcp/servers/{name}` | `ai:tool:write` | Disables server and its tools |
+| `POST /v1/mcp/servers/{name}/refresh` | `ai:tool:write` | Synchronous re-discovery (explicit operator action) |
+
+Registration emits `sentin8:ai:mcp:server:updated` on the outbox so every
+instance drops its tool cache.
+
+### 4.8 Structured output on the agent path
+
+`/v1/chat` validates the response against the prompt's `output_schema`; the
+agent loop does not. That asymmetry is a defect, and it is worse than an absent
+feature because the tenant configured a contract that is silently ignored.
+
+The fix is not a bare `validate_schema` call on free text - a model answering a
+schema-constrained prompt still returns prose or a fenced code block, so naive
+validation fails most of the time. The sequence is:
+
+```mermaid
+flowchart TD
+    START["final iteration<br/>(no tool calls)"] --> HAS{"prompt has<br/>output_schema?"}
+    HAS -->|no| DONE["return content"]
+    HAS -->|yes| RF["add response_format<br/>json_schema to the request"]
+    RF --> STRIP["strip fences<br/>(reuse agent.rs helper)"]
+    STRIP --> PARSE{"parses as JSON?"}
+    PARSE -->|no| REPAIR["one repair attempt<br/>with the parse error appended"]
+    PARSE -->|yes| VALID{"validate_arguments<br/>(schema, parsed)"}
+    VALID -->|ok| DONE2["return parsed content"]
+    VALID -->|fail| REPAIR2["one repair attempt<br/>with the violation appended"]
+    REPAIR --> RETRY{"repaired<br/>output valid?"}
+    REPAIR2 --> RETRY
+    RETRY -->|yes| DONE2
+    RETRY -->|no| FAIL["StopReason::Error<br/>naming the schema violation"]
+```
+
+**Decisions and their reasons.**
+
+- **`response_format` first.** Asking the provider for JSON is strictly better
+  than asking for prose and then complaining: it removes most failures instead
+  of handling them.
+- **One repair attempt, then fail.** Unbounded repair loops are how a
+  schema-constrained agent becomes an infinite loop. One retry with the exact
+  validation error appended to the transcript is the maximum that earns its
+  cost; failure is an explicit `StopReason::Error`, not a silent pass-through.
+- **Reuse `tools::validate_arguments`.** There is exactly one JSON Schema
+  validator in this service, and it is the subset engine the tool gateway uses.
+  A second validator would drift from it.
+- **Validation happens on the final iteration only.** Intermediate iterations
+  produce tool calls, not the deliverable; validating them would fail correctly
+  formed tool-calling responses.
+- **The parsed object is what the transcript stores** when the schema is
+  present, so a downstream consumer reads structured data rather than a string
+  to re-parse.
+
+### 4.9 Data residency per provider
+
+A provider row declares where inference physically happens; a request declares
+what it is allowed to accept. The decision is Shield's, not a handler's.
+
+| Column | Table | Meaning |
+|---|---|---|
+| `region` | `ai.providers` | Physical region the provider endpoint serves (`eu`, `us`, `uk`, `ca`) |
+| `in_region_only` | `ai.residency_rates` | The provider will not serve a request whose data must stay in its region |
+| `allowed_regions` | `ai.agent_policies` | Regions this agent's prompts may be routed to; empty = no constraint |
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant L as Agent loop
+    participant R as route_for_env
+    participant DB as ai.providers
+    participant SH as Shield
+    participant P as provider
+
+    L->>R: resolve(model)
+    R->>DB: provider row (region, base_url)
+    R->>SH: require_policy("ai:provider:residency",<br/>attrs: provider.region, policy.allowed_regions)
+    alt admitted
+        SH-->>R: permit
+        R-->>L: route
+        L->>P: inference
+    else denied
+        SH-->>R: deny
+        R-->>L: 422 naming provider + region
+    end
+```
+
+**Decisions and their reasons.**
+
+- **Residency is a policy attribute, not an `if` in `turn.rs`.** The platform
+  law is that authorization is Shield's and roles/scopes are resolved live
+  (principles §5.2). A residency check written in Rust would be unauditable,
+  untunable by a tenant, and invisible to the policy admin surface.
+- **The fallback chain obeys the same gate.** `route_for_env` resolves a
+  fallback provider; a fallback that crosses a border is a silent violation of
+  the primary's constraint, and it is the most likely place for this rule to
+  be broken. The gate runs per resolved route, not once per request.
+- **Fail closed.** A provider with no `region` is treated as unable to satisfy
+  a constrained policy. Missing data must not widen an obligation.
+- **Memory inherits the constraint** (§4.11): retrieval filters on the row's
+  origin region, so a residency-scoped agent cannot be handed content that
+  originated outside its permitted set.
+
+**Endpoint.** `PUT /v1/providers/{provider}` gains `region`; the value is
+validated against a closed set so a typo cannot silently create a new
+jurisdiction.
+
+### 4.10 Evaluation as a practice, not a demo
+
+`ai.evaluations` scores cases by exact match or substring containment. That is
+sufficient to prove a prompt runs and insufficient to decide whether a prompt
+change is safe to ship.
+
+**Two additions, both reusing the inference plane:**
+
+**(a) Judge metrics.** A metric is a rubric prompt evaluated by a model:
+
+```
+ai.eval_metrics(env_id, name, kind, rubric, model, threshold)
+  kind = 'judge' | 'exact' | 'contains' | 'regex' | 'trajectory'
+```
+
+A `judge` metric runs `run_inference` with the rubric and the case, and returns
+`{score, reason}`. Because it is an ordinary inference call it inherits
+budgets, traces, moderation, and the residency gate - none of which a
+Python-side evaluator would honour.
+
+`trajectory` metrics score the *path*, not the answer: the ordered list of
+`ai.tool_calls` for the run. This is what makes an agent change reviewable -
+"it still answers correctly" is weaker than "it still calls the same tools in a
+sane order".
+
+**(b) Regression baseline and promotion gate.**
+
+- `ai.eval_baselines` stores one row per (prompt, version, metric).
+- `POST /v1/prompts/{name}/{version}/promote` compares the candidate's score
+  against the baseline and refuses when the delta is worse than the policy's
+  `eval_regression_tolerance`.
+- A prompt version with no baseline cannot be promoted; it must be evaluated
+  first.
+
+**Decisions and their reasons.**
+
+- **The judge lives in Rust, not in a Python harness.** An external evaluator
+  that calls the provider directly would bypass budgets, residency, and
+  moderation - the three things that make AI spend and data handling
+  governable. `run_inference` is the only sanctioned path to a model.
+- **promptfoo and DeepEval are used as CI drivers, not as runtime.** Both can
+  target an HTTP endpoint. Pointing promptfoo at `/v1/chat` with a `tests:`
+  file gives red-teaming and model comparison without embedding a Python stack
+  in a Rust service. The system of record stays `ai.evaluations`.
+- **Exact match is retained** for deterministic prompts (classification,
+  extraction). Judge scoring is not a replacement for a case that has one
+  correct answer.
+
+### 4.11 Long-term memory
+
+A conversation summariser exists (`jobs::spawn_summary_consumer`); recall
+across conversations does not. Memory is the difference between an assistant
+that remembers you and one that meets you again every session.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant BUS as sentin8:bus
+    participant M as memory consumer (ai)
+    participant INF as run_inference
+    participant DB as ai.agent_memories
+    participant L as agent loop
+
+    BUS-->>M: sentin8:ai:run:completed (run, conversation, owner)
+    M->>DB: load run transcript summary
+    M->>INF: extract candidate facts (rubric)
+    INF-->>M: candidates + confidence
+    M->>DB: upsert (owner_sub, agent_id, kind, content,<br/>embedding, region, source_run_id)
+    Note over M,DB: dedupe on similarity > threshold<br/>before insert
+
+    L->>DB: retrieve top-k by cosine,<br/>WHERE owner_sub = caller AND region ∈ allowed
+    DB-->>L: memories
+    L->>L: inject into context plan (recorded)
+```
+
+**Decisions and their reasons.**
+
+- **Write is event-driven, read is synchronous and local.** Extraction runs on
+  `run:completed` through the Bus (AGENTS.md rule 3: an event can carry this
+  work). Retrieval is a local query in the existing context-assembly
+  transaction - a handler may not call out to answer.
+- **Memory is holder-scoped, not env-scoped.** A memory belongs to a subject,
+  under the same `owner_sub` rule as conversations. An env admin may read for
+  support (context-stamped flag); a peer may not.
+- **Provenance is recorded.** `source_run_id` makes a memory explicable ("this
+  is why the agent believed that") and removable when a run is purged.
+- **Residency is a retrieval predicate.** The row carries `region`; retrieval
+  filters on it. Memory is exactly the capability that would otherwise smuggle
+  data across a border that §4.9 just closed.
+- **Extraction must not be a second injection vector.** The extractor's input
+  is a summary that has already been moderated; its output is text, not
+  instructions, and it enters the transcript as a labelled memory block, never
+  as a system instruction.
+- **Bounded by policy.** `ai.agent_policies` gains `memory_enabled` and
+  `memory_retention_days`; a disabled agent neither writes nor reads memory.
+
+### 4.12 Multi-agent composition
+
+An agent delegating to another agent is the expected enterprise shape. The
+platform expresses it in two places, deliberately distinct:
+
+**(a) Internal composition uses `sentin8:flow`.** A sub-agent invocation is a
+flow step kind `agent_turn`:
+
+```json
+{ "kind": "agent_turn", "agent_name": "researcher", "input": "$.task",
+  "output": "$.research", "budget_ref": "$.budget" }
+```
+
+The step calls `POST /v1/conversations/{id}/turns` on this service. Consequences
+that make this the right shape:
+
+- One transcript owner per conversation; no nested-loop ambiguity.
+- The parent's budget tree includes the child's spend because the child is an
+  ordinary turn against the same budget.
+- Flow already owns retries, step state, and the proxy-back contract.
+
+**(b) A2A is the external facade.** Another organisation's agent is an opaque
+peer, not a flow step. That is a protocol boundary, and the platform's A2A
+surface is specified separately (§4.13).
+
+**What is explicitly rejected:** a bespoke multi-agent DSL with its own
+planner. The platform already has a durable step engine with retries, and a
+second orchestration model would fork the failure semantics that Flow, Cron,
+and Func share.
+
+### 4.13 Agent interop (A2A)
+
+An A2A facade lets an external agent discover this platform's agents, send them
+tasks, and stream results. It is a *projection* of the run model, not a second
+engine:
+
+| A2A concept | Existing primitive |
+|---|---|
+| `AgentCard` (skills, capabilities, security) | `ai.agents` + policy + provider capabilities |
+| `Task` | `ai.runs` |
+| `TaskState` | `StopReason` |
+| `Message.parts[]` | `ai.messages` |
+| `Artifact` | tool results / Storage objects |
+| `contextId` | `conversation_id` |
+| `TASK_STATE_INPUT_REQUIRED` | `AwaitingApproval` |
+| `TASK_STATE_AUTH_REQUIRED` | approval pending |
+| `securitySchemes.mtls` | the platform workload certificate |
+
+**Scope of the facade.** The HTTP+JSON binding only: `POST /message:send`,
+`POST /message:stream`, `GET /tasks/{id}`, `POST /tasks/{id}:cancel`,
+`GET /.well-known/agent-card.json`. gRPC is deliberately not offered: it
+duplicates the surface for no capability this platform needs.
+
+**Decisions and their reasons.**
+
+- **The Agent Card is generated, never hand-written.** It is derived from the
+  agent row, its bound tools, and the provider's declared capabilities, so it
+  cannot drift from what the agent actually does. A card that advertises a
+  skill the agent cannot perform is worse than no card.
+- **Signing uses `sentin8:sign`.** A2A allows JWS over a canonicalised card
+  (RFC 8785). The platform already owns a signing service with ML-DSA-65; a
+  hand-rolled signature would be the one place the platform's post-quantum
+  posture lapsed.
+- **`TASK_STATE_AUTH_REQUIRED` maps to the existing approval gate.** This is
+  the strongest mapping in the table: human oversight is enforced at runtime,
+  so an external peer sees a real pause with a real approver, not a status
+  string.
+- **A2A traffic is a first-class authorized principal.** An external agent
+  presents a workload certificate; it is authorized by Shield like any other
+  caller, and its tool calls land in `ai.tool_calls` with its identity. This
+  is the platform's differentiator expressed on a standard wire protocol.
+
 ## 5. Cross-Cutting Concerns
 
 - **Auth**: every route `verify_bearer_token` → Shield `require_policy`
@@ -818,6 +1269,42 @@ process's reachable surface, so neither is a production posture.
   in-flight turn finishes or fails with `stop_reason=error`; it never
   leaves a half-written transcript because messages and the run update
   commit together.
+- **Turn streaming to the client**: each iteration emits
+  `sentin8:ai:turn:delta` through the outbox. The payload is iteration-level
+  (the provider adapter is non-streaming), and it carries `run_id`,
+  `conversation_id`, `iteration`, the content, and the token counts. Delivery
+  is the BFF's `GET /subscribe` SSE hop (§4 subscription table in the BFF
+  design). **The event must be run-scoped at delivery**: it carries no
+  `user_id`, so a naive relay would fan it to every session in the env. The
+  BFF resolves the conversation's owner and drops the frame for any other
+  session. Token-level deltas require a streaming adapter method and are a
+  separate change (§10 Open Questions).
+- **Observability**: spans mirror the data model rather than inventing a
+  second one - `ai.conversation.turn` (run_id, conversation_id, turn) with
+  `ai.provider.call` (model, tokens, latency) and `ai.tool.call` (tool, side
+  effect, duration) children. Every attribute is already a column in
+  `ai.runs`, `ai.traces`, and `ai.tool_calls`. Attributes follow the
+  OpenTelemetry GenAI conventions (`gen_ai.*`) where a name exists and the
+  `sentin8.*` namespace otherwise. Export is off unless
+  `SENTIN8_OTEL_ENDPOINT` is set.
+- **Cost attribution**: a run's charge lands in `ai.cost_ledger` in the same
+  transaction that closes the run, priced from `ai.price_book`. Settlement is
+  a Bus consumer on `sentin8:ai:run:completed` posting to Bank8:Bill's public
+  API - never a call from a handler, and `settled` flips only on
+  acknowledgement so a billing outage does not lose a charge.
+- **Injection defence is layered, and the structural layer is the load-bearing
+  one**: tool results are capped, PII-stripped recursively, and re-enter as
+  `role: "tool"` data inside a labelled envelope; a tool result may never
+  grant the run a new tool; the input deny-list is a coarse first filter, not
+  the defence. Red-team suites run in CI against the public endpoint rather
+  than relying on the phrase list.
+- **Regulatory evidence is queryable, not authored**. `GET
+  /v1/compliance/ai-act/{env}` assembles the Annex-IV view from live rows:
+  intended purpose (agent + prompt), model identity and region (provider),
+  data governance (filters, PII rules), human oversight (policy + approval
+  log), accuracy (evaluations + baselines), logging (audit references). A
+  model card per agent is stored as `ai.agents.model_card` and is the only
+  hand-authored part.
 
 ## 6. Failure Modes & Recovery
 
@@ -1028,11 +1515,31 @@ graph TD
   transcript owner per conversation and avoids nested-loop guard
   ambiguity. If that proves insufficient, the design change is an explicit
   `sub_agent` tool kind with a shared budget tree - not a new execution
-  engine.
+  engine. The flow step kind `agent_turn` (§4.12) is the concrete form;
+  the A2A facade (§4.13) is the cross-organisation boundary. Neither adds
+  an execution engine.
 - **Model routing per turn** (cheap model for tool selection, strong model
   for synthesis) is expressible today as a per-prompt `model_primary` on
   different prompts; a first-class per-iteration routing policy is deferred
   until a tenant asks for it.
+- **Token-level streaming on the agent path.** The turn event is
+  iteration-level because `CompletionProvider::complete` is buffered. Real
+  token deltas need `complete_stream()` returning a chunk stream, wired for
+  the final iteration only (tool-calling iterations still need the complete
+  response to parse `tool_calls`). Deferred until the BFF SSE hop ships and a
+  client needs the latency improvement; the iteration-level event is
+  sufficient for progress and approvals.
+- **MCP `stdio` transport for tenant servers** is deliberately unsupported
+  (§4.7): it is arbitrary process execution inside a platform service. If a
+  tenant needs a local server, the shape is a platform-internal module, not a
+  tenant registration.
+- **A2A gRPC binding** is not offered (§4.13). HTTP+JSON covers the
+  capability; a second binding doubles the conformance surface without adding
+  behaviour.
+- **Memory consolidation across kinds** (merging a preference into a fact, or
+  superseding a contradicted memory) is deferred. The first version inserts
+  and retrieves with similarity dedupe; a contradiction-resolution policy
+  needs a real corpus to tune against.
 
 ---
 
