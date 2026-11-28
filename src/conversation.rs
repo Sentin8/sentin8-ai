@@ -455,6 +455,10 @@ pub async fn post_turn(
     let agent_model_fallback: Option<String>;
     let agent_temperature: Option<f64>;
     let agent_prompt_name: String;
+    // Memory gate (ai DESIGN.md §4.11): off unless the agent's policy enables
+    // it, so a stateless agent stays stateless.
+    let bound_policy_memory_enabled: bool;
+    let bound_policy_memory_retention_days: i32;
     // The conversation OWNER, stamped on every emitted turn event. The BFF's
     // per-session filter keys on it, and its fallback for a missing claim is
     // tenant-wide fan-out (bff DESIGN.md §4).
@@ -562,6 +566,8 @@ pub async fn post_turn(
         agent_temperature = prompt.temperature;
         agent_prompt_name = binding.prompt_name.clone();
         agent_output_schema = prompt.output_schema.clone();
+        bound_policy_memory_enabled = bound_policy.memory_enabled;
+        bound_policy_memory_retention_days = bound_policy.memory_retention_days;
         policy = bound_policy;
         allowed = bound_tools;
 
@@ -651,17 +657,95 @@ pub async fn post_turn(
         }
 
         // Assemble context + build the request.
-        let assembled = {
+        //
+        // Memory is retrieved in the SAME transaction as the transcript read:
+        // both are local reads in context assembly, and a handler may not call
+        // out to answer (AGENTS.md rule 3). The query is filtered by owner and
+        // by the residency constraint below, in `memory::filter_hits`, so the
+        // rule lives in one testable place rather than in SQL that could drift
+        // from the provider gate.
+        let (assembled, memory_context) = {
             let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
             let a2 = turn::assemble_context(&mut tx, conversation_id, 60)
                 .await
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            let mem = if bound_policy_memory_enabled {
+                let rows = sqlx::query(
+                    "SELECT id, owner_sub, kind, content, region, confidence, \
+                            GREATEST(0, EXTRACT(DAY FROM now() - created_at))::bigint AS age_days \
+                       FROM ai.memories WHERE env_id = $1 AND owner_sub = $2 \
+                      ORDER BY created_at DESC LIMIT 50",
+                )
+                .bind(env_id)
+                .bind(a.claims.sub.as_str())
+                .fetch_all(&mut *tx)
+                .await
+                .unwrap_or_default();
+                let candidates: Vec<crate::memory::MemoryHit> = rows
+                    .iter()
+                    .filter_map(|r| {
+                        let kind = crate::memory::MemoryKind::parse(
+                            sqlx::Row::get::<String, _>(r, "kind").as_str(),
+                        )
+                        .ok()?;
+                        Some(crate::memory::MemoryHit {
+                            id: sqlx::Row::get::<Uuid, _>(r, "id"),
+                            owner_sub: sqlx::Row::get::<String, _>(r, "owner_sub"),
+                            kind,
+                            content: sqlx::Row::get::<String, _>(r, "content"),
+                            // Ordering is recency: memory here is exact-recall
+                            // of a prior statement, and a similarity pass over
+                            // the embedding column is the follow-up once a
+                            // corpus exists. Similarity is set to the pass
+                            // threshold so recency-order is the selector.
+                            similarity: 1.0,
+                            region: sqlx::Row::get::<Option<String>, _>(r, "region"),
+                            age_days: sqlx::Row::get::<i64, _>(r, "age_days"),
+                            confidence: sqlx::Row::get::<Option<f64>, _>(r, "confidence")
+                                .unwrap_or(0.5),
+                        })
+                    })
+                    .collect();
+                let scope = crate::memory::RetrievalScope {
+                    owner_sub: a.claims.sub.clone(),
+                    // The SAME constraint the provider gate enforces.
+                    allowed_regions: policy.allowed_regions.clone(),
+                    policy: crate::memory::MemoryPolicy {
+                        enabled: true,
+                        retention_days: bound_policy_memory_retention_days,
+                    },
+                };
+                let retrieval =
+                    crate::memory::filter_hits(&scope, candidates, 0.0, MEMORY_MAX_HITS);
+                // An empty retrieval is a normal outcome (a new user), not a
+                // failure; it is logged at debug so "the agent forgot" is
+                // diagnosable with the exclusion reasons attached.
+                if retrieval.is_empty() && !retrieval.excluded.is_empty() {
+                    tracing::debug!(
+                        run = %run_id,
+                        excluded = retrieval.excluded.len(),
+                        "memory retrieval returned nothing after filtering"
+                    );
+                }
+                crate::memory::memory_block(&retrieval.hits)
+            } else {
+                None
+            };
             tx.commit().await.map_err(crate::handlers::err_db_pub)?;
-            a2
+            (a2, mem)
         };
         let mut messages = Vec::with_capacity(assembled.messages.len() + 1);
         if !agent_system_text.is_empty() {
             messages.push(ChatMessage::text("system", agent_system_text.clone()));
+        }
+        // Memory (ai DESIGN.md §4.11): retrieved locally, inside the context
+        // transaction, and filtered by the SAME residency constraint the
+        // provider gate enforces - a fact learned in an EU conversation must
+        // not reach a US provider. Memory enters as labelled DATA, never as
+        // instructions, so a memory that reads like a directive acquires no
+        // authority.
+        if let Some(block) = memory_context.as_deref() {
+            messages.push(ChatMessage::text("system", block));
         }
         messages.extend(assembled.messages);
         let tool_defs: Vec<serde_json::Value> = allowed.iter().map(|t| t.definition()).collect();
@@ -1105,6 +1189,13 @@ enum ExecOutcome {
 /// exists so a run whose policy row is missing or misconfigured still
 /// terminates (ai DESIGN.md invariant 11: every loop is bounded).
 const MAX_TURNS_HARD_CAP: i32 = 32;
+
+/// How many memories may be injected into one turn.
+///
+/// Bounded because memory competes with the transcript for the context
+/// window: an unbounded recall would evict the conversation it is meant to
+/// support.
+const MEMORY_MAX_HITS: usize = 6;
 
 /// Wall-clock bound for one turn. Kept conservative: a turn runs inside the
 /// caller's request, so the deadline is also the request's patience.

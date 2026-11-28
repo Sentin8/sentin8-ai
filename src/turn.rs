@@ -62,6 +62,12 @@ pub struct TurnPolicy {
     /// Empty = unconstrained. Enforced by `residency::permits` before every
     /// provider call, including the fallback route.
     pub allowed_regions: Vec<String>,
+    /// Whether this agent reads and writes long-term memory (§4.11). Off by
+    /// default: enabling memory is a product decision with privacy
+    /// consequences, so an agent that must stay stateless is declared so.
+    pub memory_enabled: bool,
+    /// Days a memory survives for this agent; `<= 0` never expires.
+    pub memory_retention_days: i32,
     pub wall_clock: std::time::Duration,
 }
 
@@ -74,6 +80,8 @@ impl Default for TurnPolicy {
             confirmation_classes: vec!["irreversible".into()],
             allowed_models: Vec::new(),
             allowed_regions: Vec::new(),
+            memory_enabled: false,
+            memory_retention_days: 30,
             wall_clock: std::time::Duration::from_secs(120),
         }
     }
@@ -88,7 +96,8 @@ pub async fn load_policy(
 ) -> Result<TurnPolicy, String> {
     let row = sqlx::query(
         "SELECT max_turns, max_tokens_per_turn, allowed_tool_classes, \
-                confirmation_classes, allowed_models, allowed_regions \
+                confirmation_classes, allowed_models, allowed_regions, \
+                memory_enabled, memory_retention_days \
            FROM ai.agent_policies WHERE env_id = $1 AND name = $2",
     )
     .bind(env_id)
@@ -116,6 +125,8 @@ pub async fn load_policy(
         confirmation_classes: confirm,
         allowed_models: json_string_vec(r.get("allowed_models")),
         allowed_regions: json_string_vec(r.get("allowed_regions")),
+        memory_enabled: r.get::<bool, _>("memory_enabled"),
+        memory_retention_days: r.get::<i32, _>("memory_retention_days"),
         wall_clock: std::time::Duration::from_secs(120),
     })
 }

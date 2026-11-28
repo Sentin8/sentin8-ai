@@ -26,6 +26,7 @@ mod conversation;
 mod evaluation;
 mod handlers;
 mod jobs;
+mod memory;
 mod metrics;
 mod openapi;
 
