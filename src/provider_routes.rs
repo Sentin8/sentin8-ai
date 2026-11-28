@@ -140,17 +140,32 @@ impl ProviderRouteCache {
 
     /// Load one provider row and build its adapter. Credential resolution is
     /// secret-reference-only (never plaintext at rest).
+    ///
+    /// The read runs inside a tenant transaction with the context set to the
+    /// env being resolved: `ai.providers` is `FORCE ROW LEVEL SECURITY`, so a
+    /// pool-level query (no context) is filtered to zero rows and every route
+    /// would silently fail to resolve (ai DESIGN.md §3, §4.5).
     async fn load(&self, pool: &sqlx::PgPool, env_id: Uuid, provider: &str) -> Option<Arc<Route>> {
+        let mut tx = pool.begin().await.ok()?;
+        sqlx::query("SELECT sentin8_set_tenant_context($1, $2, NULL, NULL, FALSE, FALSE, $3)")
+            .bind(env_id)
+            .bind(None::<&str>)
+            .bind(false)
+            .execute(&mut *tx)
+            .await
+            .ok()?;
         let row = sqlx::query(
             "SELECT base_url, credential_ref FROM ai.providers \
               WHERE env_id = $1 AND provider = $2 AND status = 'active'",
         )
         .bind(env_id)
         .bind(provider)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await
         .ok()
-        .flatten()?;
+        .flatten();
+        let _ = tx.commit().await;
+        let row = row?;
         let base_url: String = row.get("base_url");
         let credential_ref: String = row.get("credential_ref");
         crate::providers::build_route(provider, &base_url, &credential_ref)

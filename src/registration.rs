@@ -191,17 +191,24 @@ const M2M_GRANTS: &[sentin8::registration::M2mGrant] = &[
     },
     sentin8::registration::M2mGrant {
         workload: "sentin8:ai",
-        scopes: &[
-            "sentin8:bus:consume",
-            "sentin8:bus:produce",
-            "sentin8:stat:measure",
-        ],
+        scopes: &["sentin8:bus:consume", "sentin8:bus:produce", "sentin8:stat:measure"],
     },
-    // `ai` registers the Bus SSE consumer too (`server.rs` builds the bus
-    // client directly with the short tag) - mirror `sentin8:ai`'s scope set.
+    // `ai` is the workload this service actually AUTHENTICATES as: the Bus SSE
+    // consumer and the Sentin8:Secrets resolve both mint/load the `ai`
+    // certificate (`server.rs`, `config::credential_from_ref`). A grant on any
+    // other slug is inert for them - the certificate is the identity, so the
+    // scopes must sit on the workload whose certificate is presented.
     sentin8::registration::M2mGrant {
         workload: "ai",
-        scopes: &["sentin8:bus:consume", "sentin8:stat:measure"],
+        scopes: &[
+            "sentin8:bus:consume",
+            "sentin8:stat:measure",
+            // Provider credentials (ai DESIGN.md §4.6): `credential_from_ref`
+            // resolves `secrets://ai/<name>` over THIS workload's certificate.
+            // Without the grant every provider reports unconfigured - the
+            // resolution is fail-closed, never a fallback to env/file.
+            "sentin8:secrets:secret:read",
+        ],
     },
     sentin8::registration::M2mGrant {
         workload: "ai-stat",

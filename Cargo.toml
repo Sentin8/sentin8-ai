@@ -111,6 +111,9 @@ sentin8-ai-sdk = { path = "sdk/facade" }
 [patch."https://github.com/Sentin8/sentin8-func"]
 sentin8-func-sdk = { path = "../sentin8-func/sdk/facade" }
 
+[patch."https://github.com/Sentin8/sentin8-secrets"]
+sentin8-secrets-sdk = { path = "../sentin8-secrets/sdk/facade" }
+
 [patch."https://github.com/Sentin8/sentin8-sdk"]
 sentin8 = { path = "../sentin8-sdk/facade" }
 sentin8-middleware = { path = "../sentin8-sdk/core/middleware" }

@@ -798,3 +798,66 @@ fn tool_results_are_pii_stripped_by_the_gateway() {
     // Nested rows keep their non-PII members.
     assert!(clean["rows"][0]["note"] == "ok");
 }
+
+/// Every tenant-read handler must run inside a tenant transaction.
+///
+/// `ai.*` tables are `FORCE ROW LEVEL SECURITY`, so a query issued on a bare
+/// pool connection has no `sentin8_current_env_id()` and returns ZERO rows -
+/// the list endpoints would silently answer `[]` for envs that hold data.
+/// This asserts the exact failure shape the fix removes: the context-less read
+/// is empty, the context-scoped read sees the row (ai DESIGN.md §3, §4.5).
+#[tokio::test]
+async fn tenant_reads_require_the_rls_context() {
+    install_pq();
+    let Some(pool) = db_pool().await else {
+        return;
+    };
+    let env_id = sentin8_ai_server::test_support::test_env(&pool).await;
+
+    // Write a provider row under the env context.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT sentin8_set_tenant_context($1)")
+        .bind(env_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO ai.providers (provider, base_url, credential_ref, models, env_id)
+         VALUES ('ollama','https://ollama.test','secrets://ai/test','[]',$1)
+         ON CONFLICT (env_id, provider) DO NOTHING",
+    )
+    .bind(env_id)
+    .execute(&mut *tx)
+    .await
+    .expect("insert provider");
+    tx.commit().await.unwrap();
+
+    // Context-less read (the defect shape): RLS hides every row.
+    let blind: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ai.providers WHERE env_id = $1")
+            .bind(env_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        blind, 0,
+        "a pool-level read must see nothing under FORCE RLS - this is why every \
+         list handler must set the context"
+    );
+
+    // Context-scoped read (the fixed shape): the row is visible.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT sentin8_set_tenant_context($1)")
+        .bind(env_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let scoped: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ai.providers WHERE env_id = $1")
+            .bind(env_id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(scoped, 1, "the tenant-scoped read must see its own row");
+    tx.commit().await.unwrap();
+}

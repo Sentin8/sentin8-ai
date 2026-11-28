@@ -94,10 +94,21 @@ async fn credential_from_ref(
                 .map(sentin8_secrets_sdk::secrets::SecretValue::new)
         }
         // Standard chain - Sentin8:Secrets service backend (production path).
+        //
+        // The resolver needs the caller's workload identity and the Secrets
+        // service URL. Neither is a process env var on the platform, so both
+        // are passed explicitly here: the AI service authenticates as the
+        // `ai` platform workload (its Acme client certificate, the same
+        // identity every other cross-service edge uses) and the URL is
+        // derived from the platform domain at boot.
         "secrets" | "service" | "sentin8-secrets" => {
-            sentin8_secrets_sdk::secrets::resolve_credential(credential_ref)
-                .await
-                .ok()
+            sentin8_secrets_sdk::secrets::resolve_credential_as(
+                credential_ref,
+                "ai",
+                &crate::config::secrets_service_url(),
+            )
+            .await
+            .ok()
         }
         other => {
             tracing::warn!(
@@ -107,6 +118,22 @@ async fn credential_from_ref(
             None
         }
     }
+}
+
+/// Sentin8:Secrets base URL for provider-credential resolution.
+///
+/// Derived from `SENTIN8_DOMAIN` on the platform domain convention
+/// (`https://secrets.ops.sys.{domain}`) - the same `ops`-env-of-`sys`
+/// hierarchy every service hostname follows. `SENTIN8_SECRETS_URL` overrides it
+/// for a non-standard deployment. Never a hardcoded literal.
+pub fn secrets_service_url() -> String {
+    if let Ok(u) = env::var("SENTIN8_SECRETS_URL") {
+        if !u.is_empty() {
+            return u;
+        }
+    }
+    let domain = env::var("SENTIN8_DOMAIN").unwrap_or_else(|_| "local.sentin8.dev".into());
+    format!("https://secrets.ops.sys.{domain}")
 }
 
 /// Build the resolved [`crate::providers::ProviderCredential`] for a

@@ -72,6 +72,13 @@ fn local_bump(env_id: uuid::Uuid, tool: &str) -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() / 60)
         .unwrap_or(0);
+    local_bump_at(env_id, tool, epoch)
+}
+
+/// Bump the process-local counter inside a caller-supplied minute bucket.
+/// The epoch is a parameter so the window boundary is testable without
+/// depending on wall-clock timing.
+fn local_bump_at(env_id: uuid::Uuid, tool: &str, epoch: u64) -> u64 {
     let mut guard = LOCAL.lock().unwrap();
     let inner = guard.get_or_insert_with(LocalWindowInner::default);
     if inner.minute_epoch != epoch {
@@ -95,20 +102,37 @@ mod tests {
 
     #[tokio::test]
     async fn local_fallback_enforces_the_cap_when_valkey_is_down() {
-        // An unreachable Valkey URL exercises the local-window path. Unique
-        // tool names keep each test's bucket independent.
+        // The window is pinned to a fixed minute bucket: the admit path spends
+        // ~2s per call on connection timeouts, so driving the cap through the
+        // public entry point in a loop could cross a minute boundary and let
+        // the window legitimately reset (the per-minute cap working as
+        // designed). The cap math is therefore asserted directly on the
+        // window, and the public path is asserted separately below.
         let url = "valkeys://invalid.invalid/0";
         let env = uuid::Uuid::new_v4();
         let tool = format!("capped-{}", uuid::Uuid::new_v4().simple());
+        let epoch = 42_000_000u64;
         let mut admitted = 0;
         for _ in 0..5 {
-            if admit(url, env, &tool, 3).await {
+            if local_bump_at(env, &tool, epoch) <= 3 {
                 admitted += 1;
             }
         }
         assert_eq!(admitted, 3, "the local window must enforce the cap");
         // A different tool has its own bucket.
-        assert!(admit(url, env, &format!("other-{}", uuid::Uuid::new_v4().simple()), 3).await);
+        let other = format!("other-{}", uuid::Uuid::new_v4().simple());
+        assert!(local_bump_at(env, &other, epoch) <= 3);
+        // A different minute starts a fresh bucket.
+        assert_eq!(local_bump_at(env, &tool, epoch + 1), 1);
+
+        // The public entry point degrades to the local window instead of
+        // failing closed when Valkey is unreachable (one call, so no minute
+        // roll can occur).
+        let gate = format!("gate-{}", uuid::Uuid::new_v4().simple());
+        assert!(
+            admit(url, env, &gate, 3).await,
+            "an unreachable Valkey must degrade to the local window, not block the tool"
+        );
     }
 
     #[test]

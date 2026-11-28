@@ -311,6 +311,13 @@ pub fn tool_message(tool_call_id: &str, result: &serde_json::Value) -> ChatMessa
 }
 
 /// Build the provider request for one iteration.
+/// Build the provider request for one iteration.
+///
+/// `model` may carry the registry's `provider/model` form (the prompt's
+/// `model_primary`). The wire model is the part after the slash: the provider
+/// is selected separately from the route registry, so forwarding the prefixed
+/// string would ask the provider for a model literally named
+/// `ollama/glm-5.3` and fail with 404. This mirrors the `/v1/chat` path.
 pub fn completion_request(
     model: &str,
     messages: Vec<ChatMessage>,
@@ -322,8 +329,12 @@ pub fn completion_request(
     } else {
         Some("auto".into())
     };
+    let wire_model = model
+        .split_once('/')
+        .map(|(_, m)| m.to_string())
+        .unwrap_or_else(|| model.to_string());
     CompletionRequest {
-        model: model.to_string(),
+        model: wire_model,
         messages,
         temperature,
         max_tokens: None,

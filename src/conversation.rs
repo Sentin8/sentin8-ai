@@ -502,7 +502,13 @@ pub async fn post_turn(
             StatusCode::CONFLICT,
             "conversation has no agent bound".into(),
         ))?;
-        let next_turn_no: i32 = conv.get::<i32, _>("turn_count") + 1;
+        let next_turn_no: i32 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(turn), 0) + 1 FROM ai.runs WHERE conversation_id = $1",
+        )
+        .bind(conversation_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::handlers::err_db_pub)?;
 
         // Input moderation on the user's turn text (ai DESIGN.md §5): the
         // same chain /v1/chat runs, BEFORE any provider spend.
@@ -669,6 +675,21 @@ pub async fn post_turn(
                 tracing::warn!(error = %e, "agent provider call failed");
                 let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
                 finalize_run(&mut tx, run_id, StopReason::Error, iterations, input_tokens, output_tokens).await?;
+                // Roll up the conversation on the error path too. The turn
+                // number is allocated from `ai.runs`, but the counters must
+                // still advance so the transcript, token totals and audit
+                // trail reflect the attempt (ai DESIGN.md §3, §4.1).
+                //
+                // `ai_conversation_touch` declares `p_cost numeric`; a float
+                // bind lands as `double precision`, which PostgreSQL does not
+                // implicitly cast to numeric, so the call would not resolve.
+                sqlx::query("SELECT ai.ai_conversation_touch($1, $2, $3::text::numeric)")
+                    .bind(conversation_id)
+                    .bind(input_tokens + output_tokens)
+                    .bind("0")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(crate::handlers::err_db_pub)?;
                 tx.commit().await.map_err(crate::handlers::err_db_pub)?;
                 return Err((StatusCode::BAD_GATEWAY, format!("provider failure: {e}")));
             }
@@ -851,10 +872,12 @@ pub async fn post_turn(
     {
         let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
         finalize_run(&mut tx, run_id, stop, iterations, input_tokens, output_tokens).await?;
-        sqlx::query("SELECT ai.ai_conversation_touch($1, $2, $3)")
+        // `p_cost` is declared `numeric` - bind its text form (a float bind is
+        // `double precision`, which has no implicit cast to numeric).
+        sqlx::query("SELECT ai.ai_conversation_touch($1, $2, $3::text::numeric)")
             .bind(conversation_id)
             .bind(input_tokens + output_tokens)
-            .bind(0.0f64)
+            .bind("0")
             .execute(&mut *tx)
             .await
             .map_err(crate::handlers::err_db_pub)?;

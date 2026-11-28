@@ -522,12 +522,14 @@ pub async fn list_prompts(
         // Latest version per name ( named-latest resolution).
         "SELECT DISTINCT ON (name) * FROM ai.prompts WHERE env_id = $1 AND ($2::text IS NULL OR name = $2) ORDER BY name, version DESC"
     };
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     let rows = sqlx::query(sql)
         .bind(env_id)
         .bind(&q.name)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
     Ok(Json(rows.iter().map(prompt_from_row).collect()))
 }
 
@@ -1337,11 +1339,13 @@ pub async fn list_providers(
     )
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     let rows = sqlx::query("SELECT * FROM ai.providers WHERE env_id = $1 ORDER BY provider")
         .bind(env_id)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
     Ok(Json(
         rows.iter()
             .map(|r| ProviderRecord {
@@ -1574,13 +1578,15 @@ pub async fn list_filters(
     )
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     let rows = sqlx::query(
         "SELECT name, stage, blocked_terms, enabled FROM ai.filters WHERE env_id = $1 ORDER BY name",
     )
     .bind(env_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
     Ok(Json(
         rows.iter()
             .map(|r| FilterRecord {
@@ -2556,11 +2562,13 @@ pub async fn list_dlq(
     )
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     let rows = sqlx::query("SELECT id, job_type, error_message, retry_count, created_at FROM ai.dlq WHERE env_id = $1 ORDER BY created_at DESC LIMIT 200")
         .bind(env_id)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
     Ok(Json(
         rows.iter()
             .map(|r| DlqRecord {
@@ -2860,11 +2868,13 @@ pub async fn list_embedding_registry(
     )
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     let rows = sqlx::query("SELECT model, dims, status FROM ai.embedding_registry WHERE env_id = $1 AND status = 'active' ORDER BY model")
         .bind(env_id)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *tx)
         .await
         .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
     let mut out = Vec::new();
     for r in rows {
         out.push(serde_json::json!({
@@ -3224,6 +3234,7 @@ pub async fn cost_report(
     )
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     let rows = sqlx::query(
         "SELECT feature, model, COUNT(*) AS calls, \
                 COALESCE(SUM(input_tokens), 0) AS in_tokens, \
@@ -3234,9 +3245,10 @@ pub async fn cost_report(
          GROUP BY feature, model ORDER BY in_tokens + out_tokens DESC LIMIT 50",
     )
     .bind(env_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
     let mut rows_json = Vec::new();
     for r in rows {
         rows_json.push(serde_json::json!({
@@ -3407,15 +3419,17 @@ pub async fn list_traces(
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     let rows = sqlx::query(
         "SELECT * FROM ai.traces WHERE env_id = $1 AND ($2::text IS NULL OR feature = $2) ORDER BY created_at DESC LIMIT $3",
     )
     .bind(env_id)
     .bind(&q.feature)
     .bind(limit)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
     Ok(Json(
         rows.iter()
             .map(|r| TraceRecord {

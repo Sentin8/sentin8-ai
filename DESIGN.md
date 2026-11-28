@@ -677,11 +677,66 @@ flowchart LR
   propagates to the fleet through the Bus relay; the `(env, provider)` cache
   entry also expires on its 5-minute TTL as the backstop for a missed
   event.
+- **The route load runs inside a tenant transaction.** `ai.providers` is
+  `FORCE ROW LEVEL SECURITY`, so a pool-level `SELECT` carries no
+  `sentin8_current_env_id()` and is filtered to zero rows - the route would
+  never resolve and the caller would see "provider not configured" for an env
+  that configured it. `ProviderRouteCache::load` therefore sets the context for
+  the env it is resolving on the same connection before reading (§3, and the
+  platform rule that the context is transaction-local).
 - Credential resolution stays secret-reference-only; the cache holds the
   resolved adapter and a short-lived credential, never plaintext at rest.
 - An env with no provider row falls back to the platform (`sys/ops`) route
   only for platform-origin prompts; a tenant prompt with no tenant route is
   a 422 naming the env, never a silent platform charge.
+
+### 4.6 Provider credentials resolve through Sentin8:Secrets
+
+`ai.providers.credential_ref` is a **reference**, never material. Resolution
+is delegated per environment to the fleet's secret store:
+
+```mermaid
+flowchart LR
+    ROW["ai.providers.credential_ref<br/>secrets://ai/&lt;provider&gt;"] --> RESOLVE["credential_from_ref"]
+    RESOLVE -- "secrets:// · service://" --> SVC["Sentin8:Secrets<br/>cert-bound `sentin8:ai` workload"]
+    RESOLVE -- "env:// (dev)" --> ENVV["SENTIN8_AI_PROVIDER_KEY_*<br/>in the AI process env"]
+    RESOLVE -- "file:// (dev)" --> FIL["local file"]
+    SVC --> CRED["ProviderCredential<br/>never logged, never persisted"]
+    ENVV --> CRED
+    FIL --> CRED
+```
+
+Four backend forms are accepted by `credential_from_ref`:
+
+| `credential_ref` | Backend | Posture |
+|---|---|---|
+| `secrets://ai/<name>` | Sentin8:Secrets over the AI workload certificate | **Production - the only supported path** |
+| `service://ai/<name>` | alias of the above | Production |
+| `env://<name>` | `SENTIN8_AI_PROVIDER_KEY_<NAME>` in the AI **process** env | Dev bootstrap only |
+| `file://<path>` | a local file | Dev bootstrap only |
+
+The secrets path is the only one that satisfies the platform's
+secret-reference rule (principles "secret references only"), because the
+value lives encrypted in the secret store and is decrypted per use under the
+service's own identity. It depends on exactly one grant: the **`ai`** workload
+holds `sentin8:secrets:secret:read`, declared in this service's `m2m_grants`
+and provisioned by `vertical enroll` (DCR is dynamic - no static row is seeded
+anywhere). Without that grant the resolution returns `None`, the provider is
+reported as unconfigured, and the caller gets a 422 naming the env - it never
+silently falls back to another backend.
+
+The workload name in that grant is the one whose **certificate is presented**.
+This service authenticates as `ai` (the certificate its Bus consumer and its
+Secrets resolve both load), so a grant on any other slug - including the fuller
+`sentin8:ai` identity - is inert for this edge: the certificate IS the
+identity, and the scopes that authorize the call are read from the workload
+map row for the presented certificate's subject. A running instance reads the
+map at boot, so changing the grant requires a restart (or the map's TTL) before
+the new scopes apply.
+
+The `env://` and `file://` forms exist so a developer can smoke-test without
+a secret store; both keep material outside the database but inside a
+process's reachable surface, so neither is a production posture.
 
 ## 5. Cross-Cutting Concerns
 
@@ -692,7 +747,13 @@ flowchart LR
   endpoints (no fallback to token env - rejects with 400).
 - **RLS context**: transaction-local `sentin8_set_tenant_context` on the
   caller's env inside each write transaction; trace insert shares the
-  request's transaction.
+  request's transaction. **Every tenant read runs in a tenant transaction
+  too**: `ai.*` tables are `FORCE ROW LEVEL SECURITY`, so a pool-level
+  `SELECT` has no `sentin8_current_env_id()` and returns zero rows - the list
+  endpoints would answer `[]` for an env holding data, and route resolution
+  would find no provider. The regression test
+  `tenant_reads_require_the_rls_context` pins both halves (context-less read
+  sees nothing, context-scoped read sees the row).
 - **Idempotency**: `ai:idem:{env}:{key}` (24h TTL) replays full response
   for retried inference calls; job consumers dedupe on `job_id`. A turn is
   idempotent on the caller-supplied `turn_id` (a partial unique index on
@@ -701,7 +762,15 @@ flowchart LR
 - **Turn serialisation is structural**: `ai.runs` carries
   `UNIQUE (conversation_id, turn)`, so a concurrent duplicate turn is
   rejected by the index (409) rather than by a lock some path forgets to
-  release. There is no advisory lock in the turn path.
+  release. There is no advisory lock in the turn path. The number itself is
+  allocated from `MAX(ai.runs.turn) + 1` - the authoritative allocator - not
+  from `conversations.turn_count`: the counter is a roll-up, and a run that
+  closes early (provider failure, moderation block) must not be able to wedge
+  the conversation on the same number forever. Every exit path rolls the
+  conversation up (`ai.ai_conversation_touch`) so the counter and the run
+  table stay consistent. That function declares `p_cost numeric`, so callers
+  bind a numeric-coercible value (a float bind is `double precision`, which
+  PostgreSQL does not implicitly cast).
 - **The loop runs in SHORT transactions**: setup, each provider iteration,
   each tool dispatch, and the close each commit separately - a crash loses
   at most the in-flight provider call, never a partial transcript.
@@ -717,11 +786,18 @@ flowchart LR
   A turn charges `feature = agent:{agent_name}` and the env `'*'` budget;
   the check runs before each provider call inside the loop, so a long
   tool chain cannot overspend a cap it already crossed.
-- **Agent identity**: each run mints a short-lived token from Sentin8:Auth
-  - `token_tp: "agent"`, `sub` = the conversation owner, `act` =
-  `{agent_name, conversation_id, run_id}` - cert-bound where the caller is
-  a service. The run stores the `jti`, so audit can revoke or trace a
-  single run. The act chain is *claims*, not a hand-built array.
+- **Agent identity**: the run executes under the **caller's** token - the
+  run records that token's `jti` (`runs.agent_token_jti`) and the audit chain
+  carries the caller's claims (`sub`, `jti`, `email`, `env_id`). No new token
+  is minted for the agent, so there is nothing extra to leak, expire, or
+  revoke: revoking the caller's token revokes the run's authority on the next
+  request, and one run remains traceable end to end by its `jti`.
+- **The model reaches the provider in WIRE form**: `ai.prompts.model_primary`
+  carries the registry's `provider/model` value, but the provider is selected
+  from the route registry separately, so the request body must send only the
+  part after the slash - forwarding `ollama/<model>` asks the provider for a
+  model literally named that and fails with 404. This is the same rule
+  `/v1/chat` follows.
 - **Audit journaling**: agent runs, tool calls, approvals, DLQ writes, and
   every inference land in `ai.audit_journal` (pushed to the shared audit
   ingest). A tool call row carries `run_id`, `tool_name`,
@@ -894,6 +970,11 @@ graph LR
 14. **A tool result is re-moderated before it enters the transcript** - tool
     output is untrusted model input and is the primary injection channel.
 15. **Turns bypass the exact-match cache**; prompt-only inference keeps it.
+16. **Provider credentials are references, never material.** The production
+    form is `secrets://ai/<name>`, decrypted per use over the AI workload
+    certificate. A missing `sentin8:secrets:secret:read` grant is a hard
+    unconfigured state (422 naming the env), never a silent fallback to an
+    env var or a file.
 
 ## 9. Testing Strategy
 
