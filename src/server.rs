@@ -368,6 +368,7 @@ pub fn routes(
         .route("/v1/admin/{resource}", get(crate::admin_ui::get_admin_data))
         // ── Traces ───────────────────────────────────────────────
         .route("/v1/traces", get(handlers::list_traces))
+        .route("/v1/compliance/ai-act", get(handlers::ai_act_evidence))
         // ── Sentin8:Policy admin API ( shared implementation,
         // one surface per service; handlers are generic over this AppState).
         .route(

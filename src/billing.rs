@@ -233,9 +233,7 @@ mod tests {
     fn accumulation_matches_per_call_summation() {
         // The ledger/invoice reconciliation property: charging 100 runs
         // individually equals charging their aggregate, at this precision.
-        let per: f64 = (0..100)
-            .map(|_| charge_for(Some(price()), 137, 29))
-            .sum();
+        let per: f64 = (0..100).map(|_| charge_for(Some(price()), 137, 29)).sum();
         let agg = charge_for(Some(price()), 137 * 100, 29 * 100);
         assert!((per - agg).abs() < 1e-6, "per={per} agg={agg}");
     }

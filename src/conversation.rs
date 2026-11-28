@@ -1375,14 +1375,8 @@ async fn record_run_charge(
         output_per_1k: sqlx::Row::get::<f64, _>(&r, "o"),
     });
 
-    let mut charge = crate::billing::Charge::for_run(
-        env_id,
-        run_id,
-        model,
-        input_tokens,
-        output_tokens,
-        price,
-    );
+    let mut charge =
+        crate::billing::Charge::for_run(env_id, run_id, model, input_tokens, output_tokens, price);
     // Attributes ride the live scope claim, the same string Shield evaluates.
     let attribution = crate::billing::Attribution::from_attrs(&a.claims.scope);
     charge = charge.with_attribution(attribution);

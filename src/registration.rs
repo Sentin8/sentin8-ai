@@ -90,6 +90,8 @@ const SQL_4_RESIDENCY: &str = include_str!("../sql/v4_residency.sql");
 /// v5 - cost attribution: `ai.price_book` + `ai.cost_ledger` (AI DESIGN.md
 /// §5, AIFIRST-9).
 const SQL_5_COST: &str = include_str!("../sql/v5_cost.sql");
+/// v6 - evaluation metrics + baselines (ai DESIGN.md §4.10, AIFIRST-5).
+const SQL_6_EVALUATION: &str = include_str!("../sql/v6_evaluation.sql");
 
 /// Serialize the utoipa OpenAPI spec (used for the `all` and `openapi` sections).
 
@@ -319,6 +321,11 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
                 version: 5,
                 name: "cost",
                 sql: SQL_5_COST,
+            },
+            SqlMigration {
+                version: 6,
+                name: "evaluation",
+                sql: SQL_6_EVALUATION,
             },
         ],
         pg_roles: PG_ROLES,

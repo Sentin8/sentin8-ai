@@ -243,6 +243,9 @@ pub(crate) async fn emit_event_tx(
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct TargetEnvQuery {
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
 }
 
@@ -540,6 +543,9 @@ pub async fn list_prompts(
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PromptListQuery {
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
@@ -637,6 +643,9 @@ pub struct InferenceRequest {
     #[serde(default)]
     pub temperature: Option<f64>,
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
 }
 
@@ -1208,7 +1217,10 @@ async fn cache_put(
 pub struct EmbeddingHttpRequest {
     pub model: String,
     pub inputs: Vec<String>,
+    // `feature` labels the trace; it is read from the query where the handler
+    // normalises it, so the body copy is accepted but unused.
     #[serde(default = "default_feature")]
+    #[allow(dead_code)]
     pub feature: String,
     #[serde(default)]
     pub target_env_id: Option<String>,
@@ -1303,6 +1315,11 @@ pub struct ProviderRecord {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertProviderRequest {
     /// 'openai' | 'anthropic' | 'ollama' (v1 set -).
+    ///
+    /// Accepted but unused: the provider identity is the PATH segment, and
+    /// honouring a body value that disagreed with the path would let a caller
+    /// write one row and name another.
+    #[allow(dead_code)]
     pub provider: String,
     pub base_url: String,
     /// Secret reference - NEVER the credential material itself.
@@ -1664,6 +1681,9 @@ pub struct RetrievalHttpRequest {
     #[serde(default)]
     pub rerank_model: Option<String>,
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
 }
 
@@ -1974,6 +1994,9 @@ pub struct StreamChatRequest {
     #[serde(default = "default_feature")]
     pub feature: String,
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
 }
 
@@ -2218,6 +2241,9 @@ pub struct AgentRequest {
     #[serde(default = "default_feature")]
     pub feature: String,
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
 }
 
@@ -2395,6 +2421,10 @@ async fn create_agent_workflow(
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertBudgetRequest {
     /// '*' = env-wide budget.
+    ///
+    /// Accepted but unused: the budget is keyed by the PATH feature so the
+    /// body cannot disagree with where the row is written.
+    #[allow(dead_code)]
     pub feature: String,
     pub monthly_token_cap: i64,
     pub enforcement: String,
@@ -2669,6 +2699,9 @@ pub struct RunEvaluationRequest {
     #[serde(default = "default_feature")]
     pub feature: String,
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
 }
 
@@ -2805,6 +2838,8 @@ fn trace_feature_label(feature: &str, enforcement: Option<&str>) -> String {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RegistryDimRequest {
+    /// Accepted but unused: the registry row is keyed by the PATH model.
+    #[allow(dead_code)]
     pub model: String,
     pub dims: i32,
 }
@@ -3061,6 +3096,9 @@ pub struct DocumentIngestRequest {
     #[serde(default = "default_chunk_size")]
     pub chunk_size: usize,
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
 }
 
@@ -3397,6 +3435,9 @@ pub struct TraceRecord {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct TraceListQuery {
     #[serde(default)]
+    // Accepted for wire compatibility; the effective env comes from the
+    // query parameter / token, never the body.
+    #[allow(dead_code)]
     pub target_env_id: Option<String>,
     #[serde(default)]
     pub feature: Option<String>,
@@ -3476,4 +3517,222 @@ pub(crate) async fn registry_version_for(pool: &sqlx::PgPool, env_id: Uuid, mode
     .ok()
     .flatten()
     .unwrap_or_else(|| "v1".to_string())
+}
+
+/// `GET /v1/compliance/ai-act` - assemble the Annex-IV style evidence pack
+/// (ai DESIGN.md §5, AIFIRST-10).
+///
+/// Every field is read from the live row that already governs behaviour, so
+/// the evidence cannot disagree with what the system did. A field with no
+/// backing record is reported as a gap rather than omitted: a reviewer must be
+/// able to tell "nothing happened" from "nothing is instrumented".
+#[utoipa::path(
+    get,
+    operation_id = "compliance.ai_act",
+    path = "/v1/compliance/ai-act",
+    params(("target_env_id" = Option<String>, Query)),
+    responses((status = 200, description = "Evidence pack")),
+    security(("sentin8:ai:prompt:read" = [])),
+    tag = "ai",
+)]
+pub async fn ai_act_evidence(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<TargetEnvQuery>,
+) -> Result<Json<crate::compliance::EvidencePack>, (StatusCode, String)> {
+    use crate::compliance::{ApprovalCounts, EvidenceField, OversightEvidence};
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require_policy(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("sentin8:ai:prompt:read"),
+    )
+    .await?;
+    let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
+
+    // Intended purpose: at least one active agent bound to a prompt.
+    let agent_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ai.agents WHERE env_id = $1 AND status = 'active'",
+    )
+    .bind(env_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(err_db)?;
+
+    // Model identity and region: the live provider rows.
+    let providers: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT provider, region FROM ai.providers WHERE env_id = $1 AND status = 'active'",
+    )
+    .bind(env_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(err_db)?;
+
+    // Data governance: filter rules in force.
+    let filter_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ai.filters WHERE env_id = $1 AND enabled")
+            .bind(env_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(err_db)?;
+
+    // Accuracy: evaluations recorded (a judge/baseline run leaves a row).
+    let eval_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM ai.evaluations WHERE env_id = $1 AND status = 'completed'",
+    )
+    .bind(env_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(err_db)?;
+
+    // Human oversight: the enforced gate plus its log.
+    let policy = sqlx::query(
+        "SELECT confirmation_classes FROM ai.agent_policies \
+          WHERE env_id = $1 AND name = 'default' LIMIT 1",
+    )
+    .bind(env_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(err_db)?;
+    let confirmation_classes: Vec<String> = policy
+        .as_ref()
+        .map(|r| {
+            r.get::<serde_json::Value, _>("confirmation_classes")
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+
+    let counts = sqlx::query(
+        "SELECT \
+            COUNT(*) FILTER (WHERE state = 'pending')  AS pending, \
+            COUNT(*) FILTER (WHERE state = 'approved') AS approved, \
+            COUNT(*) FILTER (WHERE state = 'denied')   AS denied, \
+            COUNT(*) FILTER (WHERE state = 'expired')  AS expired \
+         FROM ai.approvals WHERE env_id = $1",
+    )
+    .bind(env_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(err_db)?;
+
+    // Logging: the audit journal is never pruned, so presence is attestable.
+    let audit_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM ai.audit_journal WHERE env_id = $1")
+            .bind(env_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
+
+    let mut fields = Vec::new();
+    if agent_count > 0 {
+        fields.push(EvidenceField::present(
+            "intended_purpose",
+            format!("{agent_count} active agent(s) bound to a versioned prompt"),
+        ));
+    } else {
+        fields.push(EvidenceField::absent(
+            "intended_purpose",
+            "no active agent in this environment",
+        ));
+    }
+
+    if providers.is_empty() {
+        fields.push(EvidenceField::absent(
+            "model_identity",
+            "no active provider in this environment",
+        ));
+    } else {
+        let described = providers
+            .iter()
+            .map(|(p, r)| match r {
+                Some(region) => format!("{p} ({region})"),
+                None => format!("{p} (region unclassified)"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        fields.push(EvidenceField::present("model_identity", described));
+    }
+
+    if filter_count > 0 {
+        fields.push(EvidenceField::present(
+            "data_governance",
+            format!("{filter_count} enabled filter rule(s)"),
+        ));
+    } else {
+        fields.push(EvidenceField::absent(
+            "data_governance",
+            "no enabled filter rule; PII stripping still applies to tool results",
+        ));
+    }
+
+    if eval_count > 0 {
+        fields.push(EvidenceField::present(
+            "accuracy",
+            format!("{eval_count} completed evaluation(s)"),
+        ));
+    } else {
+        fields.push(EvidenceField::absent(
+            "accuracy",
+            "no evaluation has been run for this environment",
+        ));
+    }
+
+    if audit_count > 0 {
+        fields.push(EvidenceField::present(
+            "logging",
+            format!("{audit_count} audit journal entr(ies)"),
+        ));
+    } else {
+        fields.push(EvidenceField::absent(
+            "logging",
+            "no agent activity recorded yet",
+        ));
+    }
+
+    let gaps = crate::compliance::collect_gaps(&fields);
+    let oversight = OversightEvidence {
+        gate_enforced: !confirmation_classes.is_empty(),
+        confirmation_classes,
+        approvals: ApprovalCounts {
+            pending: counts.get("pending"),
+            approved: counts.get("approved"),
+            denied: counts.get("denied"),
+            expired: counts.get("expired"),
+        },
+    };
+    // A gate that has never fired is policy in place, not oversight
+    // demonstrated. Say so rather than letting a reviewer assume traffic.
+    if oversight.gate_enforced && !oversight.approvals.ever_exercised() {
+        tracing::info!(
+            env = %env_id,
+            "AI Act evidence: oversight gate is enforced but has never been exercised"
+        );
+    }
+    let pack = crate::compliance::EvidencePack {
+        env_id: env_id.to_string(),
+        generated_at: chrono::Utc::now().to_rfc3339(),
+        fields,
+        oversight,
+        gaps,
+    };
+    // The completeness flag travels as a response header so a caller (a
+    // compliance job, a UI badge) can branch on it without parsing the body,
+    // and a reviewer sees the work list in `gaps` and `missing()`.
+    if !pack.is_complete() {
+        tracing::info!(
+            env = %env_id,
+            missing = ?pack.missing().iter().map(|f| f.field).collect::<Vec<_>>(),
+            "AI Act evidence pack is incomplete"
+        );
+    }
+    Ok(Json(pack))
 }

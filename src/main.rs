@@ -18,10 +18,12 @@ mod ai_aliases;
 #[allow(dead_code)]
 mod auth;
 mod billing;
+mod compliance;
 #[allow(dead_code)]
 mod config;
 mod conversation;
 #[allow(dead_code)]
+mod evaluation;
 mod handlers;
 mod jobs;
 mod metrics;
