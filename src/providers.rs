@@ -117,45 +117,43 @@ impl Default for FinishReason {
 ///
 /// Returns `None` for an unknown provider name so the caller can report a
 /// meaningful 422 rather than routing to nothing.
-pub async fn build_route(
-    provider: &str,
-    base_url: &str,
-    credential_ref: &str,
-) -> Option<Route> {
+pub async fn build_route(provider: &str, base_url: &str, credential_ref: &str) -> Option<Route> {
     use std::sync::Arc;
     let credential = crate::config::credential_for(credential_ref).await;
-    let (adapter, embedder): (Arc<dyn CompletionProvider>, Option<Arc<dyn EmbeddingProvider>>) =
-        match provider {
-            "openai" => {
-                let a = Arc::new(OpenAiAdapter {
-                    base_url: base_url.to_string(),
-                });
-                (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
-            }
-            "anthropic" => (
-                Arc::new(AnthropicAdapter {
-                    base_url: base_url.to_string(),
-                    version: "2023-06-01".into(),
-                }),
-                None,
-            ),
-            "ollama" => {
-                let a = Arc::new(OllamaCloudAdapter {
-                    base_url: base_url.to_string(),
-                });
-                (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
-            }
-            "vllm" => {
-                let a = Arc::new(VllmAdapter {
-                    base_url: base_url.to_string(),
-                });
-                (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
-            }
-            other => {
-                tracing::warn!(provider = other, "unknown provider type in registry");
-                return None;
-            }
-        };
+    let (adapter, embedder): (
+        Arc<dyn CompletionProvider>,
+        Option<Arc<dyn EmbeddingProvider>>,
+    ) = match provider {
+        "openai" => {
+            let a = Arc::new(OpenAiAdapter {
+                base_url: base_url.to_string(),
+            });
+            (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
+        }
+        "anthropic" => (
+            Arc::new(AnthropicAdapter {
+                base_url: base_url.to_string(),
+                version: "2023-06-01".into(),
+            }),
+            None,
+        ),
+        "ollama" => {
+            let a = Arc::new(OllamaCloudAdapter {
+                base_url: base_url.to_string(),
+            });
+            (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
+        }
+        "vllm" => {
+            let a = Arc::new(VllmAdapter {
+                base_url: base_url.to_string(),
+            });
+            (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
+        }
+        other => {
+            tracing::warn!(provider = other, "unknown provider type in registry");
+            return None;
+        }
+    };
     Some(Route {
         provider: adapter,
         embedder,
@@ -206,6 +204,11 @@ pub struct CompletionRequest {
     pub tools: Vec<serde_json::Value>,
     /// `auto` | `none` | `required`; omitted from the wire when `None`.
     pub tool_choice: Option<String>,
+    /// Structured-output constraint for providers that support it (ai
+    /// DESIGN.md §4.8). Omitted from the wire when `None`. Asking the provider
+    /// for JSON removes most violations; the local validator remains the
+    /// authority because not every provider honours this.
+    pub response_format: Option<serde_json::Value>,
 }
 
 /// Normalized completion/chat response with token usage.
@@ -365,6 +368,8 @@ struct OpenAiChatBody<'a> {
     tools: Vec<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_choice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<serde_json::Value>,
 }
 
 impl<'a> OpenAiChatBody<'a> {
@@ -376,6 +381,7 @@ impl<'a> OpenAiChatBody<'a> {
             max_tokens: req.max_tokens,
             tools: req.tools.clone(),
             tool_choice: req.tool_choice.clone(),
+            response_format: req.response_format.clone(),
         }
     }
 }
@@ -1624,6 +1630,7 @@ mod tests {
                     max_tokens: None,
                     tools: vec![],
                     tool_choice: None,
+                    response_format: None,
                 },
             )
             .await

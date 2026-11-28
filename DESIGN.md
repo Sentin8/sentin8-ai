@@ -1271,14 +1271,16 @@ duplicates the surface for no capability this platform needs.
   commit together.
 - **Turn streaming to the client**: each iteration emits
   `sentin8:ai:turn:delta` through the outbox. The payload is iteration-level
-  (the provider adapter is non-streaming), and it carries `run_id`,
-  `conversation_id`, `iteration`, the content, and the token counts. Delivery
-  is the BFF's `GET /subscribe` SSE hop (§4 subscription table in the BFF
-  design). **The event must be run-scoped at delivery**: it carries no
-  `user_id`, so a naive relay would fan it to every session in the env. The
-  BFF resolves the conversation's owner and drops the frame for any other
-  session. Token-level deltas require a streaming adapter method and are a
-  separate change (§10 Open Questions).
+  (the provider adapter is non-streaming), and it carries the conversation
+  OWNER in `user_id` plus `run_id`, `conversation_id`, `iteration`, a `kind`
+  (`delta` | `tool_call`), the content, and the token counts. Delivery is the
+  BFF's `GET /subscribe` SSE hop (§4 subscription table in the BFF design).
+  **The publisher stamps `user_id`** because the BFF's per-session filter keys
+  on it and its fallback for a missing claim is tenant-wide fan-out: the BFF
+  holds no grant on the `ai` schema, so it cannot resolve the owner itself
+  (owner-first, principles §6.6a), and a frame without the claim is dropped
+  rather than broadcast. Token-level deltas require a streaming adapter method
+  and are a separate change (§10 Open Questions).
 - **Observability**: spans mirror the data model rather than inventing a
   second one - `ai.conversation.turn` (run_id, conversation_id, turn) with
   `ai.provider.call` (model, tokens, latency) and `ai.tool.call` (tool, side

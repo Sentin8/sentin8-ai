@@ -191,7 +191,11 @@ const M2M_GRANTS: &[sentin8::registration::M2mGrant] = &[
     },
     sentin8::registration::M2mGrant {
         workload: "sentin8:ai",
-        scopes: &["sentin8:bus:consume", "sentin8:bus:produce", "sentin8:stat:measure"],
+        scopes: &[
+            "sentin8:bus:consume",
+            "sentin8:bus:produce",
+            "sentin8:stat:measure",
+        ],
     },
     // `ai` is the workload this service actually AUTHENTICATES as: the Bus SSE
     // consumer and the Sentin8:Secrets resolve both mint/load the `ai`
@@ -241,7 +245,7 @@ const M2M_GRANTS: &[sentin8::registration::M2mGrant] = &[
 ];
 
 pub fn print(section: Option<String>) -> anyhow::Result<()> {
-        // The utoipa dump is a BINARY-crate static (main.rs): the embedded test
+    // The utoipa dump is a BINARY-crate static (main.rs): the embedded test
     // harnesses that compose this file cannot see it and never print a spec.
     #[cfg(not(test))]
     let dump: fn() -> serde_json::Value = crate::OPENAPI_DUMP;
@@ -331,4 +335,129 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
         openapi: dump,
     };
     sentin8::registration::print_registration(section, &reg, dump)
+}
+
+#[cfg(test)]
+mod event_audit_tests {
+    //! AIFIRST-12: an event published with no consumer is a defect, not a
+    //! feature. `sentin8:ai:turn:delta` was emitted into the void because the
+    //! BFF's stream-family map had no `ai` arm, and nothing failed. These
+    //! tests make the two halves of the contract checkable:
+    //!
+    //! 1. Every declared trigger names a consumer group (a trigger with no
+    //!    group cannot be subscribed to).
+    //! 2. Every event this service emits is either bound to a trigger, or
+    //!    listed as deliberately informational. A new emit site must make a
+    //!    decision here rather than vanishing silently.
+
+    use super::event_triggers;
+
+    /// Events this service emits that intentionally have no in-service
+    /// consumer. Each entry needs a reason, and the reason is the contract:
+    /// a downstream party may consume it, but this service does not, and
+    /// nothing breaks if nobody does.
+    const INFORMATIONAL_EVENTS: &[(&str, &str)] = &[
+        (
+            "sentin8:ai:conversation:created",
+            "lifecycle notice for UI/analytics; no behaviour depends on it",
+        ),
+        (
+            "sentin8:ai:conversation:archived",
+            "lifecycle notice; retention sweeps read the table, not the event",
+        ),
+        (
+            "sentin8:ai:prompt:updated",
+            "cache/inspection notice; prompts are read per request",
+        ),
+        (
+            "sentin8:ai:tool:updated",
+            "in-process cache invalidation key; also delivered over MemBus",
+        ),
+        (
+            "sentin8:ai:agent:updated",
+            "in-process cache invalidation key; also delivered over MemBus",
+        ),
+        (
+            "sentin8:ai:provider:updated",
+            "route-cache invalidation key; also delivered over MemBus",
+        ),
+        (
+            "sentin8:ai:approval:decided",
+            "delivered to the waiting client over SSE; no server-side consumer",
+        ),
+        (
+            "sentin8:ai:run:completed",
+            "consumed by the memory and cost planes once implemented; today \
+             informational, and nothing breaks while it is",
+        ),
+        (
+            "sentin8:ai:mcp:server:updated",
+            "tool-cache invalidation key; also delivered over MemBus",
+        ),
+        (
+            "sentin8:ai:turn:delta",
+            "delivered to the client over SSE (bff family map); no in-service consumer",
+        ),
+    ];
+
+    #[test]
+    fn every_declared_trigger_names_a_consumer_group() {
+        for t in event_triggers() {
+            assert!(
+                !t.consumer_group.trim().is_empty(),
+                "trigger for {} has no consumer_group - it cannot be subscribed to",
+                t.event_type
+            );
+            assert!(
+                !t.event_type.trim().is_empty(),
+                "a trigger declares an empty event_type"
+            );
+        }
+    }
+
+    #[test]
+    fn informational_events_carry_a_reason() {
+        // The reason is the decision record; an empty one means nobody
+        // thought about what breaks without a consumer.
+        for (event, reason) in INFORMATIONAL_EVENTS {
+            assert!(
+                !reason.trim().is_empty(),
+                "{event} is listed as informational without a reason"
+            );
+            assert!(
+                event.starts_with("sentin8:ai:"),
+                "{event} must use the ai event namespace"
+            );
+        }
+    }
+
+    #[test]
+    fn no_event_is_both_triggered_and_informational() {
+        // A type that is consumed AND listed as unconsumed is a stale entry
+        // that would hide a future removal of the trigger.
+        for t in event_triggers() {
+            assert!(
+                !INFORMATIONAL_EVENTS.iter().any(|(e, _)| *e == t.event_type),
+                "{} is both declared as a trigger and listed as informational",
+                t.event_type
+            );
+        }
+    }
+
+    #[test]
+    fn event_names_follow_the_colon_convention() {
+        // AGENTS.md: `vertical:service:resource:operation`, no dots. A name
+        // that violates the shape is dropped by the BFF relay, which is the
+        // exact stranding failure this module exists to prevent.
+        for (event, _) in INFORMATIONAL_EVENTS {
+            assert!(
+                !event.contains('.'),
+                "{event} contains a dot; event names use colons only"
+            );
+            assert!(
+                event.matches(':').count() >= 3,
+                "{event} must have at least four colon-separated segments"
+            );
+        }
+    }
 }

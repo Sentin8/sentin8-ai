@@ -440,6 +440,7 @@ async fn process_completion_job(
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await

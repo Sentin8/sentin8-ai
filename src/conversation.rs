@@ -23,8 +23,8 @@ use uuid::Uuid;
 use crate::auth;
 use crate::handlers::{AppState, TargetEnvQuery};
 use crate::providers::{ChatMessage, ToolCall};
-use crate::turn::{self, StopReason};
 use crate::tools::{self, DispatchOutcome};
+use crate::turn::{self, StopReason};
 
 /// Parse the caller's live scopes into the list form the gateway consumes.
 fn scopes_of(a: &auth::AuthContext) -> Vec<String> {
@@ -455,6 +455,14 @@ pub async fn post_turn(
     let agent_model_fallback: Option<String>;
     let agent_temperature: Option<f64>;
     let agent_prompt_name: String;
+    // The conversation OWNER, stamped on every emitted turn event. The BFF's
+    // per-session filter keys on it, and its fallback for a missing claim is
+    // tenant-wide fan-out (bff DESIGN.md §4).
+    let conversation_owner: String;
+    // The prompt's declared output contract (ai DESIGN.md §4.8). None means
+    // the deliverable is free text; Some means the final iteration must
+    // return a value that satisfies it.
+    let agent_output_schema: Option<serde_json::Value>;
     let allowed: Vec<tools::ToolSpec>;
     let policy: turn::TurnPolicy;
 
@@ -485,7 +493,7 @@ pub async fn post_turn(
         }
 
         let conv = sqlx::query(
-            "SELECT id, agent_id, state, turn_count FROM ai.conversations \
+            "SELECT id, agent_id, state, turn_count, owner_sub FROM ai.conversations \
               WHERE id = $1 AND env_id = $2",
         )
         .bind(conversation_id)
@@ -498,6 +506,7 @@ pub async fn post_turn(
             return Err((StatusCode::CONFLICT, "conversation is archived".into()));
         }
         let agent_id: Option<Uuid> = conv.get("agent_id");
+        conversation_owner = conv.get("owner_sub");
         let agent_id = agent_id.ok_or((
             StatusCode::CONFLICT,
             "conversation has no agent bound".into(),
@@ -543,9 +552,7 @@ pub async fn post_turn(
         let mut bound_tools = tools::load_agent_tools(&mut tx, env_id, agent_id, &scopes)
             .await
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        bound_tools.retain(|t| {
-            bound_policy.allowed_tool_classes.contains(&t.side_effect)
-        });
+        bound_tools.retain(|t| bound_policy.allowed_tool_classes.contains(&t.side_effect));
         // Hoisted loop inputs: the loop runs in its own transactions, so the
         // agent's model/prompt/temperature and the scope-filtered allowlist
         // travel as owned values.
@@ -554,6 +561,7 @@ pub async fn post_turn(
         agent_model_fallback = prompt.model_fallback.clone();
         agent_temperature = prompt.temperature;
         agent_prompt_name = binding.prompt_name.clone();
+        agent_output_schema = prompt.output_schema.clone();
         policy = bound_policy;
         allowed = bound_tools;
 
@@ -620,9 +628,18 @@ pub async fn post_turn(
         {
             let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
             let feature = format!("agent:{agent_prompt_name}");
-            if let Some(mode) = crate::handlers::check_budget_pub(&mut tx, env_id, &feature).await? {
+            if let Some(mode) = crate::handlers::check_budget_pub(&mut tx, env_id, &feature).await?
+            {
                 if mode == "reject" {
-                    finalize_run(&mut tx, run_id, StopReason::Budget, iterations, input_tokens, output_tokens).await?;
+                    finalize_run(
+                        &mut tx,
+                        run_id,
+                        StopReason::Budget,
+                        iterations,
+                        input_tokens,
+                        output_tokens,
+                    )
+                    .await?;
                     tx.commit().await.map_err(crate::handlers::err_db_pub)?;
                     return Err((
                         StatusCode::TOO_MANY_REQUESTS,
@@ -648,11 +665,15 @@ pub async fn post_turn(
         }
         messages.extend(assembled.messages);
         let tool_defs: Vec<serde_json::Value> = allowed.iter().map(|t| t.definition()).collect();
+        // The schema travels with the request so a provider that supports
+        // response_format returns JSON up front; the local validator still
+        // decides (ai DESIGN.md §4.8).
         let req = turn::completion_request(
             &agent_model,
-            messages,
+            messages.clone(),
             tool_defs.clone(),
             agent_temperature,
+            agent_output_schema.clone(),
         );
 
         // Provider call (no tx held across it).
@@ -674,7 +695,15 @@ pub async fn post_turn(
             Err(e) => {
                 tracing::warn!(error = %e, "agent provider call failed");
                 let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
-                finalize_run(&mut tx, run_id, StopReason::Error, iterations, input_tokens, output_tokens).await?;
+                finalize_run(
+                    &mut tx,
+                    run_id,
+                    StopReason::Error,
+                    iterations,
+                    input_tokens,
+                    output_tokens,
+                )
+                .await?;
                 // Roll up the conversation on the error path too. The turn
                 // number is allocated from `ai.runs`, but the counters must
                 // still advance so the transcript, token totals and audit
@@ -721,7 +750,15 @@ pub async fn post_turn(
                     .await
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
                 if let Err(reason) = crate::safety::run_output_filters(&rules, &resp.content) {
-                    finalize_run(&mut tx, run_id, StopReason::Error, iterations, input_tokens, output_tokens).await?;
+                    finalize_run(
+                        &mut tx,
+                        run_id,
+                        StopReason::Error,
+                        iterations,
+                        input_tokens,
+                        output_tokens,
+                    )
+                    .await?;
                     tx.commit().await.map_err(crate::handlers::err_db_pub)?;
                     return Err((
                         StatusCode::UNPROCESSABLE_ENTITY,
@@ -768,14 +805,22 @@ pub async fn post_turn(
 
             // Streamed delta (ai DESIGN.md §4.1): every iteration emits the
             // assistant text so SSE subscribers see intermediate reasoning.
+            //
+            // `user_id` is the conversation OWNER, not the caller. The BFF's
+            // per-session filter keys on it (bff DESIGN.md §4), and its
+            // fallback for a missing claim is tenant-wide fan-out - so a
+            // frame without it would reach every session in the env. Stamping
+            // it here is the whole authorisation contract for this event.
             crate::handlers::emit_event_tx(
                 &mut tx,
                 env_id,
                 "sentin8:ai:turn:delta",
                 &serde_json::json!({
+                    "user_id": conversation_owner,
                     "run_id": run_id,
                     "conversation_id": conversation_id,
                     "iteration": iterations,
+                    "kind": if resp.tool_calls.is_empty() { "delta" } else { "tool_call" },
                     "delta": resp.content,
                     "input_tokens": resp.input_tokens,
                     "output_tokens": resp.output_tokens,
@@ -786,14 +831,91 @@ pub async fn post_turn(
         }
 
         if !turn::wants_tools(resp.finish_reason, &resp.tool_calls) {
+            // Structured output (ai DESIGN.md §4.8): when the prompt declares
+            // an output_schema, the deliverable is checked before it is
+            // recorded. Exactly one repair attempt is made with the specific
+            // violation appended; a second failure ends the run with
+            // StopReason::Error rather than returning unvalidated prose.
+            let mut final_content = resp.content.clone();
+            let mut final_tokens = (resp.input_tokens + resp.output_tokens) as i32;
+            if let Some(schema) = agent_output_schema.as_ref() {
+                match turn::parse_structured_output(&final_content, schema) {
+                    Ok(_) => {}
+                    Err(first_violation) => {
+                        let repair_req = turn::completion_request(
+                            &agent_model,
+                            {
+                                let mut msgs = messages.clone();
+                                msgs.push(ChatMessage::text("assistant", final_content.clone()));
+                                msgs.push(ChatMessage::text(
+                                    "user",
+                                    turn::repair_prompt(&first_violation, schema),
+                                ));
+                                msgs
+                            },
+                            Vec::new(),
+                            agent_temperature,
+                            Some(schema.clone()),
+                        );
+                        let repaired = state
+                            .router
+                            .complete(&client, &primary, None, &repair_req)
+                            .await;
+                        let ok = match repaired {
+                            Ok(r) => {
+                                input_tokens += r.input_tokens as i64;
+                                output_tokens += r.output_tokens as i64;
+                                final_tokens = (r.input_tokens + r.output_tokens) as i32;
+                                turn::parse_structured_output(&r.content, schema)
+                                    .map(|_| r.content)
+                                    .map_err(|e| e)
+                            }
+                            Err(e) => Err(format!("repair call failed: {e}")),
+                        };
+                        match ok {
+                            Ok(content) => final_content = content,
+                            Err(final_violation) => {
+                                tracing::warn!(
+                                    run = %run_id,
+                                    error = %final_violation,
+                                    "structured output unrepairable"
+                                );
+                                let mut tx =
+                                    crate::handlers::begin_agent_tx(&state.pool, env_id, &a)
+                                        .await?;
+                                finalize_run(
+                                    &mut tx,
+                                    run_id,
+                                    StopReason::Error,
+                                    iterations,
+                                    input_tokens,
+                                    output_tokens,
+                                )
+                                .await?;
+                                sqlx::query("UPDATE ai.runs SET error_message = $2 WHERE id = $1")
+                                    .bind(run_id)
+                                    .bind(format!("output_schema violation: {final_violation}"))
+                                    .execute(&mut *tx)
+                                    .await
+                                    .map_err(crate::handlers::err_db_pub)?;
+                                tx.commit().await.map_err(crate::handlers::err_db_pub)?;
+                                return Err((
+                                    StatusCode::UNPROCESSABLE_ENTITY,
+                                    format!("output_schema violation: {final_violation}"),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
             last_assistant = Some(MessageRecord {
                 id: Uuid::new_v4(),
                 seq: 0,
                 role: "assistant".into(),
-                content: resp.content.clone(),
+                content: final_content,
                 tool_call_id: None,
                 model: Some(resp.model.clone()),
-                token_count: (resp.input_tokens + resp.output_tokens) as i32,
+                token_count: final_tokens,
                 created_at: chrono::Utc::now().to_rfc3339(),
             });
             stop = StopReason::Completed;
@@ -812,8 +934,16 @@ pub async fn post_turn(
             let outcome = {
                 let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
                 let r = execute_one(
-                    &state, &mut tx, env_id, &a, &bearer, run_id, conversation_id,
-                    call, &allowed, &policy,
+                    &state,
+                    &mut tx,
+                    env_id,
+                    &a,
+                    &bearer,
+                    run_id,
+                    conversation_id,
+                    call,
+                    &allowed,
+                    &policy,
                 )
                 .await;
                 let r = match r {
@@ -831,7 +961,7 @@ pub async fn post_turn(
                         }
                     };
                     if !payload.is_null() {
-                        let tool_msg = turn::tool_message(&call.id, &payload);
+                        let tool_msg = turn::tool_message(&call.id, &call.name, &payload);
                         turn::append_message(
                             &mut tx,
                             conversation_id,
@@ -871,7 +1001,15 @@ pub async fn post_turn(
     // Close the run + roll up the conversation in one final transaction.
     {
         let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
-        finalize_run(&mut tx, run_id, stop, iterations, input_tokens, output_tokens).await?;
+        finalize_run(
+            &mut tx,
+            run_id,
+            stop,
+            iterations,
+            input_tokens,
+            output_tokens,
+        )
+        .await?;
         // `p_cost` is declared `numeric` - bind its text form (a float bind is
         // `double precision`, which has no implicit cast to numeric).
         sqlx::query("SELECT ai.ai_conversation_touch($1, $2, $3::text::numeric)")
@@ -948,26 +1086,25 @@ async fn audit_run(
     stop: StopReason,
     a: &auth::AuthContext,
 ) {
-    let _ = sqlx::query(
-        "INSERT INTO audit_journal (id, env_id, action, details) VALUES ($1,$2,$3,$4)",
-    )
-    .bind(uuid::Uuid::new_v4())
-    .bind(env_id)
-    .bind("agent.run")
-    .bind(serde_json::json!({
-        "action": "agent.run",
-        "run_id": run_id,
-        "conversation_id": conversation_id,
-        "stop_reason": stop.as_str(),
-        "act": {
-            "sub": a.claims.sub,
-            "jti": a.claims.jti,
-            "email": a.claims.email,
-            "env_id": a.claims.env_id,
-        },
-    }))
-    .execute(&mut **tx)
-    .await;
+    let _ =
+        sqlx::query("INSERT INTO audit_journal (id, env_id, action, details) VALUES ($1,$2,$3,$4)")
+            .bind(uuid::Uuid::new_v4())
+            .bind(env_id)
+            .bind("agent.run")
+            .bind(serde_json::json!({
+                "action": "agent.run",
+                "run_id": run_id,
+                "conversation_id": conversation_id,
+                "stop_reason": stop.as_str(),
+                "act": {
+                    "sub": a.claims.sub,
+                    "jti": a.claims.jti,
+                    "email": a.claims.email,
+                    "env_id": a.claims.env_id,
+                },
+            }))
+            .execute(&mut **tx)
+            .await;
 }
 
 /// Validate, authorize, and dispatch one tool call, journalling it.
@@ -1034,23 +1171,29 @@ async fn execute_one(
         let outcome = DispatchOutcome::Denied {
             reason: format!("invalid arguments: {e}"),
         };
-        turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, 0).await?;
+        turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, 0)
+            .await?;
         return Err(format!("invalid arguments: {e}"));
     }
 
     // Policy + scope.
     if !policy.allowed_tool_classes.contains(&spec.side_effect) {
         let outcome = DispatchOutcome::Denied {
-            reason: format!("side effect '{}' is not allowed by policy", spec.side_effect),
+            reason: format!(
+                "side effect '{}' is not allowed by policy",
+                spec.side_effect
+            ),
         };
-        turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, 0).await?;
+        turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, 0)
+            .await?;
         return Err(format!("side effect '{}' not allowed", spec.side_effect));
     }
     if !tools::scope_admits(&scopes_of(a), &spec.required_scope) {
         let outcome = DispatchOutcome::Denied {
             reason: "caller lacks the tool's required permission".into(),
         };
-        turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, 0).await?;
+        turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, 0)
+            .await?;
         return Err("caller lacks the tool's required permission".into());
     }
 
@@ -1101,8 +1244,16 @@ async fn execute_one(
                 result: v.clone(),
                 duration_ms: duration,
             };
-            turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, duration)
-                .await?;
+            turn::record_tool_call(
+                tx,
+                run_id,
+                env_id,
+                &outcome,
+                &spec.name,
+                &call.arguments,
+                duration,
+            )
+            .await?;
             Ok(ExecOutcome::Continue(v))
         }
         Err(message) => {
@@ -1110,8 +1261,16 @@ async fn execute_one(
                 message: message.clone(),
                 duration_ms: duration,
             };
-            turn::record_tool_call(tx, run_id, env_id, &outcome, &spec.name, &call.arguments, duration)
-                .await?;
+            turn::record_tool_call(
+                tx,
+                run_id,
+                env_id,
+                &outcome,
+                &spec.name,
+                &call.arguments,
+                duration,
+            )
+            .await?;
             Err(message)
         }
     }
@@ -1187,7 +1346,9 @@ async fn replay_turn(
         run_id,
         conversation_id,
         turn: turn_no,
-        stop_reason: run.get::<Option<String>, _>("stop_reason").unwrap_or_default(),
+        stop_reason: run
+            .get::<Option<String>, _>("stop_reason")
+            .unwrap_or_default(),
         assistant_message: msg,
         approval_id: None,
         iterations: run.get("iterations"),
@@ -1321,10 +1482,7 @@ pub async fn decide_approval(
     .fetch_optional(&mut *tx)
     .await
     .map_err(crate::handlers::err_db_pub)?
-    .ok_or((
-        StatusCode::NOT_FOUND,
-        "pending approval not found".into(),
-    ))?;
+    .ok_or((StatusCode::NOT_FOUND, "pending approval not found".into()))?;
 
     // The decision itself commits FIRST: an approved approval is never
     // re-decidable, whatever the tool dispatch then does.
@@ -1414,7 +1572,10 @@ pub async fn decide_approval(
     )
     .await
     {
-        return Err((StatusCode::TOO_MANY_REQUESTS, "tool rate limit exceeded".into()));
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "tool rate limit exceeded".into(),
+        ));
     }
 
     let started = std::time::Instant::now();
@@ -1461,10 +1622,18 @@ pub async fn decide_approval(
             crate::tools::DispatchOutcome::Ok { result, .. } => result.clone(),
             _ => serde_json::Value::Null,
         };
-        let tool_msg = turn::tool_message(&id.to_string(), &payload);
-        turn::append_message(&mut exec_tx, conversation_id, env_id, &tool_msg, None, 0, None)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let tool_msg = turn::tool_message(&id.to_string(), &spec.name, &payload);
+        turn::append_message(
+            &mut exec_tx,
+            conversation_id,
+            env_id,
+            &tool_msg,
+            None,
+            0,
+            None,
+        )
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     }
     // Re-close the run: completed on success, error on failure. Either way the
     // caller starts the next turn explicitly.
@@ -2184,7 +2353,11 @@ pub async fn list_policies(
 
 fn string_vec(v: serde_json::Value) -> Vec<String> {
     v.as_array()
-        .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 

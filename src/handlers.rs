@@ -982,6 +982,17 @@ async fn run_inference(
                 .and_then(|t| t.as_array().cloned())
                 .unwrap_or_default(),
             tool_choice: None,
+            // Ask the provider for JSON when the prompt declares a schema;
+            // validate_schema below remains the authority (DESIGN §4.8).
+            response_format: prompt
+                .as_ref()
+                .and_then(|p| p.output_schema.clone())
+                .map(|schema| {
+                    serde_json::json!({
+                        "type": "json_schema",
+                        "json_schema": { "name": "output", "schema": schema, "strict": false }
+                    })
+                }),
         };
         let client = reqwest::Client::new();
         let resp = state
@@ -1125,37 +1136,16 @@ async fn audit_inference(
     let _ = tx.commit().await;
 }
 
-/// Output schema enforcement : when the prompt declares
-/// `output_schema`, the content must parse as JSON conforming to the
-/// declared `type` (object/array). Full JSON Schema validation lands with
-/// the evaluation workflows.
+/// Output schema enforcement.
+///
+/// Delegates to the single implementation in `turn::parse_structured_output`
+/// so the chat path and the agent loop cannot diverge (ai DESIGN.md §4.8).
+/// The previous version here checked only the top-level JSON type, so a
+/// prompt requiring `{amount: number}` accepted `{amount: "lots"}`.
 fn validate_schema(content: &str, schema: &serde_json::Value) -> Result<(), (StatusCode, String)> {
-    let parsed: serde_json::Value = serde_json::from_str(content).map_err(|e| {
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("output violates declared schema - not valid JSON: {e}"),
-        )
-    })?;
-    let want = schema
-        .get("type")
-        .and_then(|t| t.as_str())
-        .unwrap_or("object");
-    let ok = match want {
-        "object" => parsed.is_object(),
-        "array" => parsed.is_array(),
-        "string" => parsed.is_string(),
-        "number" => parsed.is_number(),
-        "boolean" => parsed.is_boolean(),
-        _ => true,
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("output violates declared schema - expected type '{want}'"),
-        ))
-    }
+    crate::turn::parse_structured_output(content, schema)
+        .map(|_| ())
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))
 }
 
 // ── Idempotency + cache (Valkey-backed, best-effort) ──────────────────────
@@ -1904,6 +1894,7 @@ async fn rerank_chunks(
         max_tokens: Some(256),
         tools: vec![],
         tool_choice: None,
+        response_format: None,
     };
     let resp = state
         .router
@@ -2045,6 +2036,7 @@ pub async fn chat_stream(
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await

@@ -123,6 +123,7 @@ async fn openai_chat_mock_roundtrip() {
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await
@@ -178,6 +179,7 @@ async fn anthropic_chat_mock_roundtrip() {
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await
@@ -267,6 +269,7 @@ async fn provider_429_is_transient_terminal_401() {
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await
@@ -348,6 +351,7 @@ async fn router_retries_transient_failure() {
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await
@@ -414,6 +418,7 @@ async fn router_falls_back_to_secondary_route() {
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await
@@ -616,6 +621,7 @@ async fn credential_resolves_from_secret_ref() {
                 max_tokens: None,
                 tools: vec![],
                 tool_choice: None,
+                response_format: None,
             },
         )
         .await
