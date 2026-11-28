@@ -3736,3 +3736,221 @@ pub async fn ai_act_evidence(
     }
     Ok(Json(pack))
 }
+
+// ── MCP server registration (ai DESIGN.md §4.7, AIFIRST-3) ────────────────
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpsertMcpServerRequest {
+    /// Accepted but unused: the server identity is the PATH segment, so a body
+    /// value cannot disagree with where the row is written.
+    #[allow(dead_code)]
+    pub name: String,
+    /// `streamable_http` only; `stdio` is refused as arbitrary code execution.
+    #[serde(default = "default_mcp_transport")]
+    pub transport: String,
+    /// http(s) endpoint that speaks MCP JSON-RPC.
+    pub url: String,
+    /// `secrets://` reference for the bearer token; empty means no auth.
+    #[serde(default)]
+    pub auth_ref: String,
+    /// Namespace prefix for every tool this server exposes.
+    pub tool_prefix: String,
+    #[serde(default = "default_mcp_timeout")]
+    pub timeout_ms: i32,
+    /// Tools to register. Discovery is the caller's job (a `tools/list` round
+    /// trip); this endpoint admits and persists the result, so the request
+    /// path never performs discovery (AGENTS.md rule 3).
+    #[serde(default)]
+    pub tools: Vec<serde_json::Value>,
+}
+
+fn default_mcp_transport() -> String {
+    "streamable_http".into()
+}
+fn default_mcp_timeout() -> i32 {
+    30_000
+}
+
+/// `PUT /v1/mcp/servers/{name}` - register an MCP server and its tools.
+///
+/// The namespace and schema admission rules live in `crate::mcp`, so the
+/// handler persists decisions rather than making them.
+#[utoipa::path(
+    put,
+    operation_id = "mcp.server.upsert",
+    path = "/v1/mcp/servers/{name}",
+    request_body = UpsertMcpServerRequest,
+    params(("name" = String, Path), ("target_env_id" = Option<String>, Query)),
+    responses((status = 200, description = "Server and tools registered")),
+    security(("sentin8:ai:tool:write" = [])),
+    tag = "ai",
+)]
+pub async fn put_mcp_server(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<TargetEnvQuery>,
+    Path(name): Path<String>,
+    Json(body): Json<UpsertMcpServerRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require_policy(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("sentin8:ai:tool:write"),
+    )
+    .await?;
+    let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+
+    // The transport refusal is a security boundary, so it is parsed (not
+    // merely stored) and the reason reaches the operator.
+    crate::mcp::McpTransport::parse(&body.transport).map_err(err_bad)?;
+    if !(body.url.starts_with("http://") || body.url.starts_with("https://")) {
+        return Err(err_bad("MCP server url must be http(s)"));
+    }
+
+    // Admit the discovered tools: namespace + schema subset. A tool with an
+    // unsupported schema is skipped and reported rather than failing the
+    // whole registration, so one bad tool cannot take a server offline.
+    let discovered: Vec<crate::mcp::DiscoveredTool> = body
+        .tools
+        .iter()
+        .filter_map(|t| {
+            Some(crate::mcp::DiscoveredTool {
+                name: t.get("name")?.as_str()?.to_string(),
+                description: t
+                    .get("description")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                input_schema: t
+                    .get("inputSchema")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({"type": "object"})),
+            })
+        })
+        .collect();
+    let (accepted, rejected) = crate::mcp::admit_discovered(&body.tool_prefix, discovered);
+
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
+    let server_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO ai.mcp_servers \
+            (env_id, name, transport, url, auth_ref, tool_prefix, timeout_ms, last_discovered_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7, now()) \
+         ON CONFLICT (env_id, name) DO UPDATE SET \
+            transport = $3, url = $4, auth_ref = $5, tool_prefix = $6, \
+            timeout_ms = $7, last_discovered_at = now(), updated_at = now() \
+         RETURNING id",
+    )
+    .bind(env_id)
+    .bind(&name)
+    .bind(&body.transport)
+    .bind(&body.url)
+    .bind(&body.auth_ref)
+    .bind(&body.tool_prefix)
+    .bind(body.timeout_ms)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(err_db)?;
+
+    // Reconcile the tool set: remove what the server no longer offers.
+    sqlx::query("DELETE FROM ai.mcp_tools WHERE server_id = $1 AND env_id = $2")
+        .bind(server_id)
+        .bind(env_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(err_db)?;
+    for (exposed, tool) in &accepted {
+        sqlx::query(
+            "INSERT INTO ai.mcp_tools \
+                (env_id, server_id, name, exposed_name, description, input_schema) \
+             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (env_id, exposed_name) DO NOTHING",
+        )
+        .bind(env_id)
+        .bind(server_id)
+        .bind(&tool.name)
+        .bind(exposed)
+        .bind(&tool.description)
+        .bind(&tool.input_schema)
+        .execute(&mut *tx)
+        .await
+        .map_err(err_db)?;
+    }
+    emit_event_tx(
+        &mut tx,
+        env_id,
+        "sentin8:ai:mcp:server:updated",
+        &serde_json::json!({ "server": name, "tools": accepted.len() }),
+    )
+    .await?;
+    tx.commit().await.map_err(err_db)?;
+
+    state.routes.invalidate(env_id, None);
+    Ok(Json(serde_json::json!({
+        "server": name,
+        "server_id": server_id,
+        "tools_registered": accepted.len(),
+        "tools_rejected": rejected
+            .iter()
+            .map(|(n, r)| serde_json::json!({"tool": n, "reason": r}))
+            .collect::<Vec<_>>(),
+    })))
+}
+
+/// `GET /v1/mcp/servers` - list registered MCP servers and their tool counts.
+#[utoipa::path(
+    get,
+    operation_id = "mcp.server.list",
+    path = "/v1/mcp/servers",
+    params(("target_env_id" = Option<String>, Query)),
+    responses((status = 200, description = "MCP servers")),
+    security(("sentin8:ai:tool:read" = [])),
+    tag = "ai",
+)]
+pub async fn list_mcp_servers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<TargetEnvQuery>,
+) -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
+    let a = auth::verify_token(&state.config, &headers).await?;
+    crate::policy::require_policy(
+        &state.policy,
+        &a,
+        &headers,
+        sentin8::shield::EvalTarget::new("sentin8:ai:tool:read"),
+    )
+    .await?;
+    let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
+    let rows = sqlx::query(
+        "SELECT s.name, s.transport, s.url, s.tool_prefix, s.enabled, \
+                (SELECT count(*) FROM ai.mcp_tools t WHERE t.server_id = s.id) AS tools \
+           FROM ai.mcp_servers s WHERE s.env_id = $1 ORDER BY s.name",
+    )
+    .bind(env_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(err_db)?;
+    tx.commit().await.map_err(err_db)?;
+    Ok(Json(
+        rows.iter()
+            .map(|r| {
+                let raw_transport = sqlx::Row::get::<String, _>(r, "transport");
+                let transport = crate::mcp::McpTransport::parse(&raw_transport)
+                    .map(|t| t.as_str().to_string())
+                    .unwrap_or_else(|_| format!("unsupported:{raw_transport}"));
+                serde_json::json!({
+                    "name": sqlx::Row::get::<String, _>(r, "name"),
+                    // Normalised through the enum so a stored value that no
+                    // longer parses is visible as "unsupported" rather than
+                    // echoed verbatim.
+                    "transport": transport,
+                    "url": sqlx::Row::get::<String, _>(r, "url"),
+                    "tool_prefix": sqlx::Row::get::<String, _>(r, "tool_prefix"),
+                    "enabled": sqlx::Row::get::<bool, _>(r, "enabled"),
+                    "tools": sqlx::Row::get::<i64, _>(r, "tools"),
+                })
+            })
+            .collect(),
+    ))
+}

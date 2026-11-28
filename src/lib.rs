@@ -17,6 +17,7 @@ pub mod conversation;
 pub mod evaluation;
 pub mod handlers;
 pub mod jobs;
+pub mod mcp;
 pub mod memory;
 pub mod metrics;
 pub mod policy;

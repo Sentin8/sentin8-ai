@@ -53,6 +53,11 @@ pub async fn dispatch(
         "flow_workflow" => dispatch_flow(d, spec, arguments).await,
         "func_module" => dispatch_func(d, spec, arguments).await,
         "builtin" => dispatch_builtin(spec, arguments),
+        // MCP tool (ai DESIGN.md §4.7): the exposed name is
+        // `{prefix}__{tool}`; the row was discovered at registration and
+        // cached locally, so dispatch reads local state and calls the server
+        // directly - never a discovery round-trip per call.
+        "mcp_server" => dispatch_mcp(spec, arguments).await,
         other => Err(format!("unknown tool kind '{other}'")),
     };
     tracing::debug!(
@@ -114,6 +119,100 @@ fn strip_pii_deep(value: serde_json::Value) -> serde_json::Value {
 /// `http_action` - forward to the owning service through the same
 /// `sys.service_actions` registry the BFF uses. The tool names an ACTION;
 /// the URL is resolved here so no URL ever lives on a tool row.
+/// Dispatch an MCP tool call.
+///
+/// The tool row carries the resolved URL, timeout, and credential reference
+/// (written at registration/discovery), so this is a direct call with no
+/// catalogue read. A transport failure is reported as an error; a JSON-RPC
+/// error from the server is returned as content the model should see, which is
+/// the same distinction the gateway makes for a native tool that ran and
+/// failed (ai DESIGN.md §4.7).
+async fn dispatch_mcp(
+    spec: &ToolSpec,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let target = spec
+        .target
+        .get("mcp")
+        .ok_or_else(|| "mcp_server tool has no `mcp` target".to_string())?;
+    let url = target
+        .get("url")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "mcp_server target has no `url`".to_string())?;
+    let tool_name = target
+        .get("tool")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "mcp_server target has no `tool`".to_string())?;
+    // An MCP tool must be namespaced: an un-namespaced name would be
+    // indistinguishable from a native tool, and dispatch could not route it
+    // back to a server.
+    if crate::mcp::split_exposed(&spec.name).is_none() {
+        return Err(format!(
+            "mcp_server tool {:?} is not namespaced as {{prefix}}__{{tool}}",
+            spec.name
+        ));
+    }
+    let timeout_ms = target
+        .get("timeout_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(30_000);
+    let auth_ref = target
+        .get("auth_ref")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    // The credential is a reference, resolved per call and never stored. MCP
+    // servers standardise on `Authorization: Bearer`, so the adapter's
+    // provider-credential shape maps onto it directly.
+    let bearer = if auth_ref.is_empty() {
+        None
+    } else {
+        match crate::config::credential_for(auth_ref).await {
+            crate::providers::ProviderCredential::Bearer(token) => Some(token),
+            // An `x-api-key` credential is a provider-API convention, not an
+            // MCP one; refusing is better than sending it to a server that
+            // will ignore it and 401 confusingly.
+            crate::providers::ProviderCredential::ApiKeyHeader(_) => {
+                return Err(
+                    "MCP servers authenticate with Authorization: Bearer; an x-api-key \
+                     credential reference cannot be used here"
+                        .into(),
+                )
+            }
+        }
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(timeout_ms))
+        .build()
+        .map_err(|e| format!("mcp client build: {e}"))?;
+    let mut req = client.post(url).json(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": tool_name, "arguments": arguments }
+    }));
+    if let Some(token) = bearer {
+        req = req.bearer_auth(token);
+    }
+    let resp = req.send().await.map_err(|e| {
+        // Transport failure: a gateway error, not a model observation.
+        format!("mcp transport failure calling '{tool_name}': {e}")
+    })?;
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("mcp response decode: {e}"))?;
+    // JSON-RPC error => tool-level content the model can reason about.
+    if let Some(err) = body.get("error") {
+        return Ok(serde_json::json!({ "tool_error": err }));
+    }
+    Ok(body
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
+}
+
 async fn dispatch_http_action(
     d: &Dispatch<'_>,
     spec: &ToolSpec,

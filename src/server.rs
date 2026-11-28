@@ -369,6 +369,8 @@ pub fn routes(
         // ── Traces ───────────────────────────────────────────────
         .route("/v1/traces", get(handlers::list_traces))
         .route("/v1/compliance/ai-act", get(handlers::ai_act_evidence))
+        .route("/v1/mcp/servers", get(handlers::list_mcp_servers))
+        .route("/v1/mcp/servers/{name}", put(handlers::put_mcp_server))
         // ── Sentin8:Policy admin API ( shared implementation,
         // one surface per service; handlers are generic over this AppState).
         .route(
