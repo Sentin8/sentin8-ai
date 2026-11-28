@@ -458,7 +458,13 @@ mod tests {
     fn a_non_completed_run_yields_no_memories() {
         // Only a completed run established something durable. This drives the
         // real gate rather than asserting a field the test just set.
-        for reason in ["cancelled", "error", "max_turns", "budget", "awaiting_approval"] {
+        for reason in [
+            "cancelled",
+            "error",
+            "max_turns",
+            "budget",
+            "awaiting_approval",
+        ] {
             let e = super::RunCompletedEnvelope {
                 run_id: uuid::Uuid::new_v4(),
                 conversation_id: uuid::Uuid::new_v4(),

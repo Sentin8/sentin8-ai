@@ -692,3 +692,116 @@ async fn process_document_job(
     };
     process_embedding_job(pool, routes, router, &job_env).await
 }
+
+#[cfg(test)]
+mod tests {
+    //! Pins the consumer envelopes. A producer/consumer key mismatch makes
+    //! every job fail on a live stream while both sides still compile, and the
+    //! symptom (a document that never embeds) is far from the cause.
+
+    use super::*;
+
+    #[test]
+    fn the_embedding_envelope_deserializes_the_producer_shape() {
+        let payload = serde_json::json!({
+            "job_id": "j1",
+            "env_id": uuid::Uuid::new_v4(),
+            "model": "openai/text-embedding-3-small",
+            "chunks": [
+                {"content_ref": "c1", "chunk_index": 0, "text": "hello"},
+                {"content_ref": "c1", "chunk_index": 1, "text": "world"}
+            ],
+            "data_scope": ["pii"],
+            "source_id": "s1"
+        });
+        let job: EmbeddingJobEnvelope =
+            serde_json::from_value(payload).expect("producer shape must parse");
+        assert_eq!(job.job_id, "j1");
+        assert_eq!(job.chunks.len(), 2);
+        assert_eq!(job.chunks[1].chunk_index, 1);
+        assert_eq!(job.data_scope, vec!["pii"]);
+    }
+
+    #[test]
+    fn the_embedding_envelope_defaults_optional_fields() {
+        // A producer that omits `data_scope`/`source_id` must still produce a
+        // usable job - those are decoration, not addressing.
+        let payload = serde_json::json!({
+            "job_id": "j2",
+            "env_id": uuid::Uuid::new_v4(),
+            "model": "m",
+            "chunks": []
+        });
+        let job: EmbeddingJobEnvelope = serde_json::from_value(payload).unwrap();
+        assert!(job.data_scope.is_empty());
+        assert!(job.source_id.is_none());
+    }
+
+    #[test]
+    fn an_envelope_missing_its_addressing_fails_to_parse() {
+        // No env_id means no RLS context; failing loudly at parse time is what
+        // keeps the consumer from writing into the wrong tenant.
+        let payload = serde_json::json!({ "job_id": "j3", "model": "m", "chunks": [] });
+        assert!(serde_json::from_value::<EmbeddingJobEnvelope>(payload).is_err());
+    }
+
+    #[test]
+    fn the_completion_envelope_carries_its_feature_default() {
+        let payload = serde_json::json!({
+            "job_id": "j4",
+            "env_id": uuid::Uuid::new_v4(),
+            "model": "m",
+            "input": "hello"
+        });
+        let job: CompletionJobEnvelope = serde_json::from_value(payload).unwrap();
+        assert_eq!(
+            job.feature, "async",
+            "cost attribution needs a feature label"
+        );
+        assert!(job.reply_event_type.is_none());
+        assert!(job.prompt_name.is_none());
+    }
+
+    #[test]
+    fn a_supplied_feature_label_wins_over_the_default() {
+        let payload = serde_json::json!({
+            "job_id": "j5",
+            "env_id": uuid::Uuid::new_v4(),
+            "model": "m",
+            "input": "x",
+            "feature": "statement-summary"
+        });
+        let job: CompletionJobEnvelope = serde_json::from_value(payload).unwrap();
+        assert_eq!(job.feature, "statement-summary");
+    }
+
+    #[test]
+    fn the_document_envelope_defaults_its_chunk_size() {
+        let payload = serde_json::json!({
+            "document_id": "d1",
+            "env_id": uuid::Uuid::new_v4(),
+            "model": "m",
+            "storage_key": "k"
+        });
+        let job: DocumentJobEnvelope = serde_json::from_value(payload).unwrap();
+        assert!(
+            job.chunk_size > 0,
+            "a zero chunk size would loop forever on the splitter"
+        );
+    }
+
+    #[test]
+    fn the_stream_family_and_groups_are_distinct() {
+        // Two consumers sharing a group would steal each other's messages;
+        // the same group name on two families would cross streams.
+        let groups = [
+            EMBEDDING_CONSUMER_GROUP,
+            SUMMARY_CONSUMER_GROUP,
+            crate::jobs::MEMORY_CONSUMER_GROUP,
+            crate::jobs::DOCUMENT_CONSUMER_GROUP,
+        ];
+        let unique: std::collections::HashSet<_> = groups.iter().collect();
+        assert_eq!(unique.len(), groups.len(), "consumer groups must be unique");
+        assert_eq!(AI_STREAM_FAMILY, "ai");
+    }
+}

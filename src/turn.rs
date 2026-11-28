@@ -526,8 +526,7 @@ mod tests {
             StopReason::Error,
         ];
         for r in all {
-            let parsed =
-                StopReason::from_str(r.as_str()).unwrap_or_else(|e| panic!("{e}"));
+            let parsed = StopReason::from_str(r.as_str()).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(parsed, r, "{} must round trip", r.as_str());
         }
     }
