@@ -43,6 +43,20 @@ impl std::fmt::Debug for AiConfig {
     }
 }
 
+/// Resolve a credential reference the way the turn loop does.
+///
+/// Test-facing: integration tests live outside the crate, so the `pub(crate)`
+/// resolver is not reachable from them. This wrapper exists so the live
+/// provider test drives the SAME code path rather than re-implementing the
+/// `file://`/`secrets://` chain, which would let a ref-format regression pass
+/// the test and fail in production.
+pub async fn resolve_credential_for_test(reference: &str) -> Option<String> {
+    let v = credential_from_ref(reference).await?;
+    // A provider key is UTF-8 text; a decode failure means the file holds
+    // something that is not a key, which must not be silently coerced.
+    String::from_utf8(v.as_bytes().to_vec()).ok()
+}
+
 /// Resolve a provider credential secret reference (
 /// migration). References use the `backend://path` URI form of
 /// `sentin8-secrets::SecretRef`; resolution goes through the shared
@@ -58,7 +72,7 @@ impl std::fmt::Debug for AiConfig {
 ///
 /// A `SecretValue` never leaves this function - it is converted to the
 /// credential immediately and zeroized on drop.
-async fn credential_from_ref(
+pub(crate) async fn credential_from_ref(
     credential_ref: &str,
 ) -> Option<sentin8_secrets_sdk::secrets::SecretValue> {
     // Bare reference (no `://`) - v1 registry format → AI env key.
