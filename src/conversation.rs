@@ -131,7 +131,11 @@ pub async fn create_conversation(
         "INSERT INTO ai.conversations (owner_sub, agent_id, title, env_id) \
          VALUES ($1,$2,$3,$4) RETURNING *",
     )
-    .bind(&a.claims.sub)
+    // The holder, not `sub`: on a delegated (RFC 8693) token `sub` is the
+    // delegator's client_id, so keying the owner on it would file a
+    // delegated caller's conversation under the delegating service - visible
+    // to the wrong principal and invisible to the real user.
+    .bind(a.holding_subject())
     .bind(agent_id)
     .bind(&title)
     .bind(env_id)
@@ -728,7 +732,7 @@ pub async fn post_turn(
                     })
                     .collect();
                 let scope = crate::memory::RetrievalScope {
-                    owner_sub: a.claims.sub.clone(),
+                    owner_sub: a.holding_subject(),
                     // The SAME constraint the provider gate enforces.
                     allowed_regions: policy.allowed_regions.clone(),
                     policy: crate::memory::MemoryPolicy {
