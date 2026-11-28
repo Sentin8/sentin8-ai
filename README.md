@@ -83,19 +83,44 @@ graph TD
     end
 
     subgraph Agent plane
-        Y[POST /v1/conversations/id/turns] --> Y1[Context assembly window + summary + retrieval]
+        Y[POST /v1/conversations/id/turns] --> Y1[Context assembly window + summary + retrieval + memory]
         Y1 --> Y2[Bounded turn loop max_turns · tokens · cost · wall clock]
         Y2 --> Y3[Provider tool-call normalisation]
         Y3 --> Y4[Tool gateway schema · scope · side effect]
         Y4 --> Y5[http_action sys.service_actions]
         Y4 --> Y6[flow_workflow Sentin8:Flow]
         Y4 --> Y7[func_module Sentin8:Func]
+        Y4 --> YM[mcp_server registered external tools]
         Y5 --> Y8[Tool result moderated, capped, appended]
         Y6 --> Y8
         Y7 --> Y8
+        YM --> Y8
         Y8 --> Y2
         Y4 --> Y9[Approval pause side_effect=irreversible]
-        Y2 --> AB[Agent token token_tp=agent + audit act chain]
+        Y2 --> AB[Run record + audit act chain]
+        Y2 --> TURN[turn:delta streaming to the owner]
+    end
+
+    subgraph Residency
+        Y2 --> RS{provider region permitted?}
+        RS -->|no| RX[refuse: 422 naming provider + region]
+        RS -->|yes| Q2[provider call]
+        Y1 --> RM{memory origin region permitted?}
+        RM -->|no| RX
+    end
+
+    subgraph Cost and evidence
+        Y2 --> CL[cost_ledger charge per run × model]
+        CL --> PB[price_book rates per env]
+        CL --> SETTLE[settlement consumer → Bill8]
+        Y2 --> EV[run completes → evaluations + baselines]
+        EV --> GATE[promotion gate refuses a regression]
+        Y2 --> EVID[AI-Act evidence pack from live rows]
+    end
+
+    subgraph Agent interop
+        A2A[GET /v1/a2a/agents/name/card] --> CARD[Agent Card generated from agent + tools + policy]
+        A2A --> TV[Task view projected from the run's stop_reason]
     end
 
     subgraph Edge-function inference
@@ -122,14 +147,28 @@ graph TD
   transaction as domain changes (prompt updates fire
   `sentin8:ai:prompt:updated`) and consumes its own stream families as a
   direct consumer (no Sentin8:Func for first-class reactions):
-  embedding jobs, summary/classification jobs, and the document pipeline
-  (`document:uploaded` from ANY vertical).
+  embedding jobs, summary/classification jobs, the document pipeline
+  (`document:uploaded` from ANY vertical), and **memory extraction** on
+  `sentin8:ai:run:completed`. Extraction is event-driven on purpose: a turn
+  that waited on a second model call would put an owner API on the request
+  path.
+- **Memory is holder-scoped and residency-bounded** - a memory carries its
+  `source_run_id` provenance and the region the conversation ran in, so it
+  can be explained, purged with its run, and refused to an agent whose
+  permitted regions exclude it. It is the capability most likely to smuggle
+  data across a border the residency gate just closed.
 - **Delegation** - Flow executes `flow_workflow` tools (including their
   human-approval waits); Func executes `func_module` tools and calls back
   through `ai_infer`; Cron receives trace archive + stale re-embedding
   schedules; Storage holds chunk text, trace archives, and retained
   conversation history; Stat holds the metric spend. The tool gateway
   resolves the target; it never stores a URL.
+- **MCP is egress-only** - an external tool server is reached over
+  streamable HTTP with a `secrets://` credential. A tenant-authored `stdio`
+  server is refused: it would be arbitrary process execution inside a
+  platform service. Discovered tools are materialised on registration and a
+  TTL refresh, never on the request path, and namespaced per server so two
+  servers may both offer `search`.
 
 ## 4. Key Traits and Data Structures
 
