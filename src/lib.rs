@@ -19,6 +19,7 @@ pub mod policy;
 pub mod provider_routes;
 pub mod providers;
 pub mod rate_limit;
+pub mod residency;
 pub mod safety;
 pub mod tools;
 pub mod turn;

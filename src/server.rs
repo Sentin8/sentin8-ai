@@ -36,7 +36,9 @@ pub async fn build_state(
     // does not pay two lookups, and so `/v1/health` can report readiness.
     if let Some(platform_env) = sentin8_system_env_id_opt(&core.pool).await {
         for provider in ["openai", "anthropic", "ollama", "vllm"] {
-            let _ = route_cache.resolve(&core.pool, platform_env, provider).await;
+            let _ = route_cache
+                .resolve(&core.pool, platform_env, provider)
+                .await;
         }
     }
 
@@ -272,7 +274,10 @@ pub fn routes(
             post(crate::conversation::post_turn),
         )
         .route("/v1/runs/{id}", get(crate::conversation::get_run))
-        .route("/v1/runs/{id}/cancel", post(crate::conversation::cancel_run))
+        .route(
+            "/v1/runs/{id}/cancel",
+            post(crate::conversation::cancel_run),
+        )
         // Tools (the tenant-authorable capability registry)
         .route("/v1/tools", get(crate::conversation::list_tools))
         .route(
@@ -285,7 +290,10 @@ pub fn routes(
             "/v1/agents/{name}",
             put(crate::conversation::put_agent).delete(crate::conversation::delete_agent),
         )
-        .route("/v1/agent-policies", get(crate::conversation::list_policies))
+        .route(
+            "/v1/agent-policies",
+            get(crate::conversation::list_policies),
+        )
         .route(
             "/v1/agent-policies/{name}",
             put(crate::conversation::put_policy),

@@ -39,10 +39,11 @@ mod policy;
 #[allow(dead_code)]
 mod provider_routes;
 #[allow(dead_code)]
-mod rate_limit;
-#[allow(dead_code)]
 mod providers;
+#[allow(dead_code)]
+mod rate_limit;
 mod registration;
+mod residency;
 mod safety;
 #[allow(dead_code)]
 mod server;

@@ -157,25 +157,30 @@ async fn dispatch_http_action(
         _ => client.get(&url),
     };
     let builder = builder
-        .header(
-            axum::http::header::AUTHORIZATION.as_str(),
-            d.bearer,
-        )
+        .header(axum::http::header::AUTHORIZATION.as_str(), d.bearer)
         .header("x-sentin8-correlation-id", d.correlation_id)
-        .timeout(std::time::Duration::from_millis(
-            if spec.timeout_ms <= 0 { 30000 } else { spec.timeout_ms as u64 },
-        ));
+        .timeout(std::time::Duration::from_millis(if spec.timeout_ms <= 0 {
+            30000
+        } else {
+            spec.timeout_ms as u64
+        }));
     let builder = if method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("DELETE") {
         builder
     } else {
         builder.json(arguments)
     };
 
-    let resp = builder.send().await.map_err(|e| format!("action call failed: {e}"))?;
+    let resp = builder
+        .send()
+        .await
+        .map_err(|e| format!("action call failed: {e}"))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(format!("action '{action}' returned HTTP {status}: {}", snippet(&body)));
+        return Err(format!(
+            "action '{action}' returned HTTP {status}: {}",
+            snippet(&body)
+        ));
     }
     Ok(serde_json::from_str(&body).unwrap_or_else(|_| serde_json::json!({"raw": body})))
 }
@@ -245,7 +250,8 @@ async fn dispatch_func(
     let (module_id, hook) = crate::tools::func_module(spec)
         .ok_or_else(|| "func_module tool has no target.module_id".to_string())?;
     let func = d.state.func.as_ref().ok_or_else(|| {
-        "func_module tools are unavailable: Sentin8:Func is not reachable from this instance".to_string()
+        "func_module tools are unavailable: Sentin8:Func is not reachable from this instance"
+            .to_string()
     })?;
     let req = sentin8_func_sdk::client::ExecuteRequest {
         hook,
@@ -266,7 +272,12 @@ fn dispatch_builtin(
     spec: &ToolSpec,
     arguments: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    match spec.target.get("builtin").and_then(|b| b.as_str()).unwrap_or("echo") {
+    match spec
+        .target
+        .get("builtin")
+        .and_then(|b| b.as_str())
+        .unwrap_or("echo")
+    {
         "echo" => Ok(serde_json::json!({"echo": arguments})),
         "now" => Ok(serde_json::json!({"now": chrono::Utc::now().to_rfc3339()})),
         "sum" => {

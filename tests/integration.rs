@@ -329,6 +329,7 @@ async fn router_retries_transient_failure() {
         embedder: None,
         credential: sentin8_ai_server::providers::ProviderCredential::Bearer("k".into()),
         model: String::new(),
+        region: None,
     };
     let router = sentin8_ai_server::providers::ProviderRouter {
         timeout: std::time::Duration::from_secs(5),
@@ -388,6 +389,7 @@ async fn router_falls_back_to_secondary_route() {
         embedder: None,
         credential: sentin8_ai_server::providers::ProviderCredential::Bearer("k".into()),
         model: String::new(),
+        region: None,
     };
     let fallback = sentin8_ai_server::providers::Route {
         provider: std::sync::Arc::new(FlakyProvider {
@@ -396,6 +398,7 @@ async fn router_falls_back_to_secondary_route() {
         embedder: None,
         credential: sentin8_ai_server::providers::ProviderCredential::Bearer("k".into()),
         model: String::new(),
+        region: None,
     };
     let router = sentin8_ai_server::providers::ProviderRouter {
         timeout: std::time::Duration::from_secs(5),
@@ -690,12 +693,11 @@ async fn conversation_holder_scope_isolates_users() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let seen_by_b: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM ai.conversations WHERE id = $1")
-            .bind(conv_a)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
+    let seen_by_b: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ai.conversations WHERE id = $1")
+        .bind(conv_a)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     assert_eq!(seen_by_b, 0, "user B must not see user A's conversation");
 
     // An env admin sees it (context-stamped flag).
@@ -711,7 +713,10 @@ async fn conversation_holder_scope_isolates_users() {
             .fetch_one(&mut *tx)
             .await
             .unwrap();
-    assert_eq!(seen_by_admin, 1, "env admin must see any conversation in the env");
+    assert_eq!(
+        seen_by_admin, 1,
+        "env admin must see any conversation in the env"
+    );
 
     tx.rollback().await.unwrap();
     sentin8_ai_server::test_support::cleanup_env(&pool, env_id).await;
@@ -777,10 +782,12 @@ async fn agent_tool_call_normalises_and_validates() {
         "required": ["account"],
     });
     assert!(
-        sentin8_ai_server::tools::validate_arguments(&schema, &resp.tool_calls[0].arguments).is_ok()
+        sentin8_ai_server::tools::validate_arguments(&schema, &resp.tool_calls[0].arguments)
+            .is_ok()
     );
     assert!(
-        sentin8_ai_server::tools::validate_arguments(&schema, &serde_json::json!({"nope": 1})).is_err()
+        sentin8_ai_server::tools::validate_arguments(&schema, &serde_json::json!({"nope": 1}))
+            .is_err()
     );
 }
 
@@ -797,7 +804,10 @@ fn tool_results_are_pii_stripped_by_the_gateway() {
     // cap 65536 (default) so only the PII pass matters here.
     let clean = sentin8_ai_server::agent_gateway::sanitize_tool_result(raw, 65536);
     let s = clean.to_string();
-    assert!(!s.contains("someone@example.test"), "email must be stripped");
+    assert!(
+        !s.contains("someone@example.test"),
+        "email must be stripped"
+    );
     assert!(!s.contains("leak-me"), "token must be stripped");
     assert!(!s.contains("4111111111111111"), "pan must be stripped");
     assert!(clean.get("account").is_some(), "non-PII keys survive");
@@ -839,12 +849,11 @@ async fn tenant_reads_require_the_rls_context() {
     tx.commit().await.unwrap();
 
     // Context-less read (the defect shape): RLS hides every row.
-    let blind: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM ai.providers WHERE env_id = $1")
-            .bind(env_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let blind: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ai.providers WHERE env_id = $1")
+        .bind(env_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         blind, 0,
         "a pool-level read must see nothing under FORCE RLS - this is why every \
@@ -858,12 +867,11 @@ async fn tenant_reads_require_the_rls_context() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let scoped: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM ai.providers WHERE env_id = $1")
-            .bind(env_id)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
+    let scoped: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ai.providers WHERE env_id = $1")
+        .bind(env_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     assert_eq!(scoped, 1, "the tenant-scoped read must see its own row");
     tx.commit().await.unwrap();
 }

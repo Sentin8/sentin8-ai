@@ -684,6 +684,27 @@ pub async fn post_turn(
             agent_model_fallback.as_deref(),
         )
         .await?;
+
+        // Data residency (ai DESIGN.md §4.9). The gate runs on the PRIMARY and
+        // on the FALLBACK, because a fallback that crosses a border the
+        // primary obeyed is the most likely way to break this rule. It is a
+        // hard stop before any provider call: a crossing request must not
+        // spend tokens and then discover it was not allowed.
+        crate::residency::permits(
+            primary.provider.name(),
+            primary.region.as_deref(),
+            &policy.allowed_regions,
+        )
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+        if let Some(fb) = fallback.as_ref() {
+            crate::residency::permits(
+                fb.provider.name(),
+                fb.region.as_deref(),
+                &policy.allowed_regions,
+            )
+            .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+        }
+
         let client = reqwest::Client::new();
         let started = std::time::Instant::now();
         let resp = match state
@@ -2196,6 +2217,11 @@ pub struct UpsertPolicyRequest {
     pub allowed_tool_classes: Vec<String>,
     #[serde(default = "default_confirm_classes")]
     pub confirmation_classes: Vec<String>,
+    /// Regions this agent's prompts may be routed to (ai DESIGN.md §4.9).
+    /// Empty = unconstrained. A non-empty list refuses any provider whose
+    /// region is absent or outside it.
+    #[serde(default)]
+    pub allowed_regions: Vec<String>,
     #[serde(default = "default_retention")]
     pub retention_days: i32,
 }
@@ -2272,11 +2298,12 @@ pub async fn put_policy(
     sqlx::query(
         "INSERT INTO ai.agent_policies \
          (name, allowed_models, max_turns, max_tokens_per_turn, allowed_tool_classes, \
-          confirmation_classes, retention_days, env_id) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) \
+          confirmation_classes, allowed_regions, retention_days, env_id) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) \
          ON CONFLICT (env_id, name) DO UPDATE SET \
            allowed_models = $2, max_turns = $3, max_tokens_per_turn = $4, \
-           allowed_tool_classes = $5, confirmation_classes = $6, retention_days = $7, updated_at = now()",
+           allowed_tool_classes = $5, confirmation_classes = $6, \
+           allowed_regions = $7, retention_days = $8, updated_at = now()",
     )
     .bind(&name)
     .bind(serde_json::json!(body.allowed_models))
@@ -2284,6 +2311,7 @@ pub async fn put_policy(
     .bind(body.max_tokens_per_turn)
     .bind(serde_json::json!(body.allowed_tool_classes))
     .bind(serde_json::json!(body.confirmation_classes))
+    .bind(serde_json::json!(body.allowed_regions))
     .bind(body.retention_days)
     .bind(env_id)
     .execute(&mut *tx)

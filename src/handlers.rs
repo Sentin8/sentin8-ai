@@ -82,15 +82,13 @@ async fn set_rls_tx(
     subject_id: Option<&str>,
     env_admin: bool,
 ) -> Result<(), (StatusCode, String)> {
-    sqlx::query(
-        "SELECT sentin8_set_tenant_context($1, $2, NULL, NULL, FALSE, FALSE, $3)",
-    )
-    .bind(env_id)
-    .bind(subject_id)
-    .bind(env_admin)
-    .execute(&mut **tx)
-    .await
-    .map_err(err_db)?;
+    sqlx::query("SELECT sentin8_set_tenant_context($1, $2, NULL, NULL, FALSE, FALSE, $3)")
+        .bind(env_id)
+        .bind(subject_id)
+        .bind(env_admin)
+        .execute(&mut **tx)
+        .await
+        .map_err(err_db)?;
     Ok(())
 }
 
@@ -136,7 +134,13 @@ pub(crate) async fn begin_agent_tx(
     env_id: Uuid,
     a: &auth::AuthContext,
 ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, (StatusCode, String)> {
-    begin_tenant_tx_as(pool, env_id, Some(a.claims.sub.as_str()), is_env_admin(&a.claims.scope)).await
+    begin_tenant_tx_as(
+        pool,
+        env_id,
+        Some(a.claims.sub.as_str()),
+        is_env_admin(&a.claims.scope),
+    )
+    .await
 }
 
 // ── Cross-module helpers (conversation plane) ──────────────────────────────
@@ -933,8 +937,7 @@ async fn run_inference(
         .temperature
         .or_else(|| prompt.as_ref().and_then(|p| p.temperature));
     let (primary_route, fallback_route) =
-        route_for_env(&state, env_id, &model_primary, model_fallback.as_deref())
-            .await?;
+        route_for_env(&state, env_id, &model_primary, model_fallback.as_deref()).await?;
 
     // Cost gate : budget check BEFORE the provider call. Reject-mode
     // breach → 429; degrade/queue → response flag on the trace feature.
@@ -1290,6 +1293,9 @@ pub struct ProviderRecord {
     pub base_url: String,
     pub credential_ref: String,
     pub models: serde_json::Value,
+    /// The region this endpoint physically serves (ai DESIGN.md §4.9), or
+    /// `None` when the provider has not been classified.
+    pub region: Option<String>,
     pub status: String,
     pub created_at: String,
 }
@@ -1303,6 +1309,11 @@ pub struct UpsertProviderRequest {
     pub credential_ref: String,
     #[serde(default)]
     pub models: serde_json::Value,
+    /// The region this endpoint physically serves (ai DESIGN.md §4.9).
+    /// `None` leaves the provider unclassified, which a residency-constrained
+    /// policy will refuse - omission is not a licence.
+    #[serde(default)]
+    pub region: Option<String>,
 }
 
 /// `GET /v1/providers` - list provider configs (credential refs only).
@@ -1344,6 +1355,7 @@ pub async fn list_providers(
                 base_url: r.get("base_url"),
                 credential_ref: r.get("credential_ref"),
                 models: r.get("models"),
+                region: r.get("region"),
                 status: r.get("status"),
                 created_at: r
                     .get::<chrono::DateTime<chrono::Utc>, _>("created_at")
@@ -1391,16 +1403,22 @@ pub async fn put_provider(
             "credential_ref is required (secret reference, never the credential)",
         ));
     }
+    // A closed set, so a typo cannot silently create a new jurisdiction that
+    // no policy knows about (ai DESIGN.md §4.9).
+    if let Some(region) = body.region.as_deref() {
+        crate::residency::validate_region(region)?;
+    }
     let mut tx = begin_tenant_tx(&state.pool, env_id).await?;
     sqlx::query(
-        "INSERT INTO ai.providers (provider, base_url, credential_ref, models, env_id) \
-         VALUES ($1,$2,$3,$4,$5) \
-         ON CONFLICT (env_id, provider) DO UPDATE SET base_url = $2, credential_ref = $3, models = $4, updated_at = now()",
+        "INSERT INTO ai.providers (provider, base_url, credential_ref, models, region, env_id) \
+         VALUES ($1,$2,$3,$4,$5,$6) \
+         ON CONFLICT (env_id, provider) DO UPDATE SET base_url = $2, credential_ref = $3, models = $4, region = $5, updated_at = now()",
     )
     .bind(&provider)
     .bind(&body.base_url)
     .bind(&body.credential_ref)
     .bind(&body.models)
+    .bind(body.region.as_deref())
     .bind(env_id)
     .execute(&mut *tx)
     .await

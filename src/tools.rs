@@ -71,7 +71,10 @@ impl ToolSpec {
 pub enum DispatchOutcome {
     /// The tool ran; `result` is the bounded, PII-filtered payload the model
     /// will see.
-    Ok { result: serde_json::Value, duration_ms: u64 },
+    Ok {
+        result: serde_json::Value,
+        duration_ms: u64,
+    },
     /// The tool ran and failed - the model sees the error and can adapt.
     Error { message: String, duration_ms: u64 },
     /// The call was refused (schema, scope, not found, rate limit).
@@ -84,7 +87,10 @@ pub enum DispatchOutcome {
 /// additionalProperties). A full JSON Schema engine is not needed for tool
 /// arguments, and a hand-rolled check keeps the trust boundary explicit: the
 /// gateway MUST reject anything it cannot positively validate.
-pub fn validate_arguments(schema: &serde_json::Value, args: &serde_json::Value) -> Result<(), String> {
+pub fn validate_arguments(
+    schema: &serde_json::Value,
+    args: &serde_json::Value,
+) -> Result<(), String> {
     // A tool with no declared schema accepts any object (tenants may omit it).
     let Some(obj_schema) = schema.as_object() else {
         return Ok(());
@@ -100,7 +106,9 @@ pub fn validate_arguments(schema: &serde_json::Value, args: &serde_json::Value) 
             serde_json::Value::Object(_) => "object",
         };
         // JSON Schema allows integer to satisfy "number".
-        let ok = t == actual || (t == "number" && actual == "number") || (t == "integer" && actual == "number");
+        let ok = t == actual
+            || (t == "number" && actual == "number")
+            || (t == "integer" && actual == "number");
         if !ok {
             return Err(format!("expected {t}, got {actual}"));
         }
@@ -321,7 +329,11 @@ pub fn func_module(spec: &ToolSpec) -> Option<(String, String)> {
 /// Truncate a tool result to the tool's response cap. A tool returning a
 /// large payload cannot bloat the transcript or the next provider call.
 pub fn cap_result(value: serde_json::Value, max_bytes: i32) -> serde_json::Value {
-    let cap = if max_bytes <= 0 { 65536 } else { max_bytes as usize };
+    let cap = if max_bytes <= 0 {
+        65536
+    } else {
+        max_bytes as usize
+    };
     let rendered = value.to_string();
     if rendered.len() <= cap {
         return value;
@@ -351,10 +363,14 @@ mod tests {
             "required": ["account"],
             "additionalProperties": false,
         });
-        assert!(validate_arguments(&schema, &serde_json::json!({"account": "a1", "amount": 5})).is_ok());
+        assert!(
+            validate_arguments(&schema, &serde_json::json!({"account": "a1", "amount": 5})).is_ok()
+        );
         assert!(validate_arguments(&schema, &serde_json::json!({"amount": 5})).is_err());
         assert!(validate_arguments(&schema, &serde_json::json!({"account": 7})).is_err());
-        assert!(validate_arguments(&schema, &serde_json::json!({"account": "a", "extra": 1})).is_err());
+        assert!(
+            validate_arguments(&schema, &serde_json::json!({"account": "a", "extra": 1})).is_err()
+        );
     }
 
     #[test]
@@ -379,14 +395,20 @@ mod tests {
         let a = serde_json::json!({"x": 1, "y": "b"});
         let b = serde_json::json!({"y": "b", "x": 1});
         assert_eq!(arguments_hash(&a), arguments_hash(&b));
-        assert_ne!(arguments_hash(&a), arguments_hash(&serde_json::json!({"x": 2})));
+        assert_ne!(
+            arguments_hash(&a),
+            arguments_hash(&serde_json::json!({"x": 2}))
+        );
     }
 
     #[test]
     fn cap_result_truncates_and_marks() {
         let big = serde_json::json!({"rows": "x".repeat(1000)});
         let capped = cap_result(big, 100);
-        assert_eq!(capped.get("__truncated"), Some(&serde_json::Value::Bool(true)));
+        assert_eq!(
+            capped.get("__truncated"),
+            Some(&serde_json::Value::Bool(true))
+        );
         assert!(capped.to_string().len() < 1000);
     }
 

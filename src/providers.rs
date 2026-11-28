@@ -117,7 +117,12 @@ impl Default for FinishReason {
 ///
 /// Returns `None` for an unknown provider name so the caller can report a
 /// meaningful 422 rather than routing to nothing.
-pub async fn build_route(provider: &str, base_url: &str, credential_ref: &str) -> Option<Route> {
+pub async fn build_route(
+    provider: &str,
+    base_url: &str,
+    credential_ref: &str,
+    region: Option<&str>,
+) -> Option<Route> {
     use std::sync::Arc;
     let credential = crate::config::credential_for(credential_ref).await;
     let (adapter, embedder): (
@@ -159,6 +164,7 @@ pub async fn build_route(provider: &str, base_url: &str, credential_ref: &str) -
         embedder,
         credential,
         model: String::new(),
+        region: region.map(str::to_string),
     })
 }
 
@@ -1353,6 +1359,10 @@ pub struct Route {
     pub embedder: Option<std::sync::Arc<dyn EmbeddingProvider>>,
     pub credential: ProviderCredential,
     pub model: String,
+    /// The region this route's endpoint physically serves (ai DESIGN.md
+    /// §4.9). `None` means the provider row is unclassified; a residency
+    /// constraint refuses it rather than assuming compliance.
+    pub region: Option<String>,
 }
 
 impl Clone for Route {
@@ -1362,6 +1372,7 @@ impl Clone for Route {
             embedder: self.embedder.clone(),
             credential: self.credential.clone(),
             model: self.model.clone(),
+            region: self.region.clone(),
         }
     }
 }

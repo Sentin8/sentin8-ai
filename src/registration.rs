@@ -83,6 +83,10 @@ const ADMIN_UI_PAGES: &[AdminUiPage] = &[
 const SQL_1_INIT: &str = include_str!("../sql/init.sql");
 const SQL_2_EMBEDDING_MODEL_VERSION: &str = include_str!("../sql/v2_embedding_model_version.sql");
 const SQL_3_AGENT_PLANE: &str = include_str!("../sql/v3_agent_plane.sql");
+/// v4 - data residency attributes (ai DESIGN.md §4.9). A separate version
+/// rather than an edit to v3, because v3 is already recorded in
+/// `sys.vertical_migrations` and the runner skips a recorded version.
+const SQL_4_RESIDENCY: &str = include_str!("../sql/v4_residency.sql");
 
 /// Serialize the utoipa OpenAPI spec (used for the `all` and `openapi` sections).
 
@@ -302,6 +306,11 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
                 version: 3,
                 name: "agent_plane",
                 sql: SQL_3_AGENT_PLANE,
+            },
+            SqlMigration {
+                version: 4,
+                name: "residency",
+                sql: SQL_4_RESIDENCY,
             },
         ],
         pg_roles: PG_ROLES,

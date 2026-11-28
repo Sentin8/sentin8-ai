@@ -51,6 +51,12 @@ CREATE TABLE IF NOT EXISTS ai.providers (
     -- in Sentin8:Secrets; these columns name it, never store it.
     credential_ref  TEXT NOT NULL,
     models          JSONB NOT NULL DEFAULT '[]',       -- catalog validated at registration
+    -- Data residency (AI design §4.9). The region this endpoint physically
+    -- serves, from a closed set, so "may this prompt leave the EU" is a
+    -- policy predicate rather than an operator's memory. NULL means the
+    -- provider has not been classified, and a policy that requires a region
+    -- will refuse it (fail closed) - missing data never widens an obligation.
+    region          TEXT CHECK (region IN ('eu', 'us', 'uk', 'ca', 'au', 'in', 'jp', 'global')),
     status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
     env_id          UUID NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),

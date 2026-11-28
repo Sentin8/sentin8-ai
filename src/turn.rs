@@ -58,6 +58,10 @@ pub struct TurnPolicy {
     pub allowed_tool_classes: Vec<String>,
     pub confirmation_classes: Vec<String>,
     pub allowed_models: Vec<String>,
+    /// Regions this agent's prompts may be routed to (ai DESIGN.md §4.9).
+    /// Empty = unconstrained. Enforced by `residency::permits` before every
+    /// provider call, including the fallback route.
+    pub allowed_regions: Vec<String>,
     pub wall_clock: std::time::Duration,
 }
 
@@ -69,6 +73,7 @@ impl Default for TurnPolicy {
             allowed_tool_classes: vec!["read".into(), "write".into()],
             confirmation_classes: vec!["irreversible".into()],
             allowed_models: Vec::new(),
+            allowed_regions: Vec::new(),
             wall_clock: std::time::Duration::from_secs(120),
         }
     }
@@ -83,7 +88,7 @@ pub async fn load_policy(
 ) -> Result<TurnPolicy, String> {
     let row = sqlx::query(
         "SELECT max_turns, max_tokens_per_turn, allowed_tool_classes, \
-                confirmation_classes, allowed_models \
+                confirmation_classes, allowed_models, allowed_regions \
            FROM ai.agent_policies WHERE env_id = $1 AND name = $2",
     )
     .bind(env_id)
@@ -110,6 +115,7 @@ pub async fn load_policy(
         },
         confirmation_classes: confirm,
         allowed_models: json_string_vec(r.get("allowed_models")),
+        allowed_regions: json_string_vec(r.get("allowed_regions")),
         wall_clock: std::time::Duration::from_secs(120),
     })
 }
