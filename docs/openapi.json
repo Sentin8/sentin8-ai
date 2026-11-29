@@ -567,7 +567,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "`GET /v1/admin/ui/{page}` - RFW definition for the page.",
+        "summary": "`GET /v1/admin/ui/{page}` - SDUI definition for the page.",
         "operationId": "ai.admin.ui",
         "parameters": [
           {
@@ -581,7 +581,7 @@
         ],
         "responses": {
           "200": {
-            "description": "RFW page definition"
+            "description": "SDUI page definition"
           }
         }
       }
@@ -591,7 +591,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "`GET /v1/admin/{resource}` - RFW data endpoint (env-scoped, RLS on the\nsame connection; `target_env_id` REQUIRED - Fix A).",
+        "summary": "`GET /v1/admin/{resource}` - SDUI data endpoint (env-scoped, RLS on the\nsame connection; `target_env_id` REQUIRED - Fix A).",
         "operationId": "ai.admin.data",
         "parameters": [
           {
@@ -1072,7 +1072,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "`POST /v1/budgets/{feature}/delete` - RFW alias of\n`DELETE /v1/budgets/{feature}`.",
+        "summary": "`POST /v1/budgets/{feature}/delete` - SDUI alias of\n`DELETE /v1/budgets/{feature}`.",
         "operationId": "budget_delete",
         "parameters": [
           {
@@ -1899,7 +1899,7 @@
         "tags": [
           "ai"
         ],
-        "summary": "`POST /v1/filters/{name}/delete` - RFW alias of\n`DELETE /v1/filters/{name}`.",
+        "summary": "`POST /v1/filters/{name}/delete` - SDUI alias of\n`DELETE /v1/filters/{name}`.",
         "operationId": "filter_delete",
         "parameters": [
           {
@@ -3398,7 +3398,7 @@
       },
       "PolicyModeBody": {
         "type": "object",
-        "description": "`POST /v1/admin/policy-sets/{mode}` body (RFW row actions).",
+        "description": "`POST /v1/admin/policy-sets/{mode}` body (SDUI row actions).",
         "required": [
           "policy_set_name"
         ],
@@ -3548,7 +3548,7 @@
       },
       "PolicySetRow": {
         "type": "object",
-        "description": "One policy set in the list view (the RFW row shape).",
+        "description": "One policy set in the list view (the SDUI row shape).",
         "required": [
           "id",
           "policy_set_name",
@@ -3571,7 +3571,7 @@
           },
           "id": {
             "type": "string",
-            "description": "The set name; doubles as the RFW row id."
+            "description": "The set name; doubles as the SDUI row id."
           },
           "mode": {
             "type": "string",

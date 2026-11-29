@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! RFW admin UI for Sentin8:AI ( /) - mirrors the cron/func
+//! SDUI admin UI for Sentin8:AI ( /) - mirrors the cron/func
 //! pattern. The service owns its admin pages; the dash is a pure rendering
 //! host (architecture-).
 
@@ -12,22 +12,22 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use sentin8::rfw::page::*;
-use sentin8::rfw::response::AdminUiResponse;
-use sentin8::rfw::widget::*;
+use sentin8::sdui::page::*;
+use sentin8::sdui::response::AdminUiResponse;
+use sentin8::sdui::widget::*;
 
 use crate::auth;
 use sqlx::Row;
 
 use crate::handlers::{AppState, TargetEnvQuery};
 
-/// `GET /v1/admin/ui/{page}` - RFW definition for the page.
+/// `GET /v1/admin/ui/{page}` - SDUI definition for the page.
 #[utoipa::path(
     get,
     operation_id = "ai.admin.ui",
     path = "/v1/admin/ui/{page}",
     params(("page" = String, Path)),
-    responses((status = 200, description = "RFW page definition")),
+    responses((status = 200, description = "SDUI page definition")),
     tag = "ai",
 )]
 pub async fn get_admin_ui(
@@ -58,7 +58,7 @@ pub async fn get_admin_ui(
             ))
             .build(),
         "prompts/new" => AdminPage::new("Create Prompt Version")
-            .widget(RemoteWidget::Form(WidgetForm {
+            .widget(SduiWidget::Form(WidgetForm {
                 fields: vec![
                     field_text("name", "Prompt Name", true),
                     field_number("version", "Version", true),
@@ -89,7 +89,7 @@ pub async fn get_admin_ui(
             ))
             .build(),
         "providers/new" => AdminPage::new("Add Provider")
-            .widget(RemoteWidget::Form(WidgetForm {
+            .widget(SduiWidget::Form(WidgetForm {
                 fields: vec![
                     select_field(
                         "provider",
@@ -139,7 +139,7 @@ pub async fn get_admin_ui(
             ))
             .build(),
         "budgets/new" => AdminPage::new("Create Budget")
-            .widget(RemoteWidget::Form(WidgetForm {
+            .widget(SduiWidget::Form(WidgetForm {
                 fields: vec![
                     field_text("feature", "Feature ('*' = env-wide)", true),
                     field_number("monthly_token_cap", "Monthly Token Cap", true),
@@ -184,10 +184,31 @@ pub async fn get_admin_ui(
                 vec![],
             ))
             .build(),
+        // Human oversight (ai DESIGN.md §3, AI Act Annex-IV "human
+        // oversight"): an agent tool call with an irreversible side effect
+        // parks the run and lands here. Approving resumes the run under the
+        // APPROVER's authorization - the gateway re-validates the tool
+        // schema and the approver's scope, so approval grants nothing the
+        // approver did not already hold.
+        "approvals" => AdminPage::new("Pending Approvals")
+            .widget(table_with_actions(
+                vec![
+                    cols("tool_name", "Tool"),
+                    cols("arguments", "Arguments"),
+                    cols("run_id", "Run"),
+                    cols("created_at", "Requested"),
+                ],
+                "/admin/approvals",
+                vec![
+                    row_action_post("Approve", "approvals/{id}/approve"),
+                    row_action_post("Deny", "approvals/{id}/deny"),
+                ],
+            ))
+            .build(),
         // ── Policy Studio - shared page
         // constructors; the guard guarantees `Some` ( dispatch).
-        p if sentin8::rfw::policy_page("sentin8:ai", p).is_some() => {
-            sentin8::rfw::policy_page("sentin8:ai", p)
+        p if sentin8::sdui::policy_page("sentin8:ai", p).is_some() => {
+            sentin8::sdui::policy_page("sentin8:ai", p)
                 .expect("policy_page checked in guard")
                 .build()
         }
@@ -200,7 +221,7 @@ pub async fn get_admin_ui(
     ))
 }
 
-/// `GET /v1/admin/{resource}` - RFW data endpoint (env-scoped, RLS on the
+/// `GET /v1/admin/{resource}` - SDUI data endpoint (env-scoped, RLS on the
 /// same connection; `target_env_id` REQUIRED - Fix A).
 #[utoipa::path(
     get,
@@ -340,12 +361,109 @@ pub async fn get_admin_data(
                 }))
                 .collect()
         }
+        // The human-oversight queue: every tool call the gateway parked
+        // because it declared an irreversible side effect (ai DESIGN.md §3).
+        // A pending row is a run that CANNOT proceed without a decision
+        // here, so this is the page that turns the approval gate into an
+        // operable workflow rather than a database row.
+        "approvals" => {
+            sqlx::query(
+                "SELECT id, run_id, tool_name, arguments, state, decided_by, created_at \
+                   FROM ai.approvals WHERE env_id = $1 AND state = 'pending' \
+                  ORDER BY created_at ASC LIMIT 100",
+            )
+            .bind(env_id)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(crate::handlers::err_db_pub)?
+            .iter()
+            .map(|r| {
+                let arguments: serde_json::Value = r.get("arguments");
+                serde_json::json!({
+                    "id": r.get::<uuid::Uuid, _>("id").to_string(),
+                    "run_id": r.get::<uuid::Uuid, _>("run_id").to_string(),
+                    "tool_name": r.get::<String, _>("tool_name"),
+                    // Rendered as text so the approver can see exactly what
+                    // is about to happen. Capped: a large argument body must
+                    // not push the table into unreadable one-line cells.
+                    "arguments": truncate_json(&arguments, 400),
+                    "created_at": r
+                        .get::<chrono::DateTime<chrono::Utc>, _>("created_at")
+                        .to_rfc3339(),
+                })
+            })
+            .collect()
+        }
         _ => vec![],
     };
     Ok(Json(serde_json::Value::Array(rows)))
 }
 
 // ── Widget helpers (cron/func pattern) ─────────────────────────────────────
+
+/// Truncate a JSON argument blob to at most `max` characters for display in
+/// a table cell. The full value is never lost - it is stored on the approval
+/// row; this only keeps the oversight queue readable.
+fn truncate_json(v: &serde_json::Value, max: usize) -> String {
+    let s = v.to_string();
+    if s.chars().count() <= max {
+        s
+    } else {
+        let mut out: String = s.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// `POST /v1/approvals/{id}/approve` - SDUI row action (approve).
+///
+/// The admin renderer only issues POST for a row button, so the decision
+/// arrives as a verb path rather than a body. Delegating keeps ONE decision
+/// implementation: the approver's scope, the tool's schema, and the
+/// rate limit are all re-checked exactly as in
+/// [`crate::conversation::decide_approval`].
+pub async fn approve_row(
+    state: State<AppState>,
+    headers: HeaderMap,
+    query: Query<TargetEnvQuery>,
+    path: Path<uuid::Uuid>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    decide(state, headers, query, path, "approved").await
+}
+
+/// `POST /v1/approvals/{id}/deny` - SDUI row action (deny).
+pub async fn deny_row(
+    state: State<AppState>,
+    headers: HeaderMap,
+    query: Query<TargetEnvQuery>,
+    path: Path<uuid::Uuid>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    decide(state, headers, query, path, "denied").await
+}
+
+/// Shared body for the two row actions.
+async fn decide(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<TargetEnvQuery>,
+    Path(id): Path<uuid::Uuid>,
+    decision: &str,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let body = crate::conversation::DecideApprovalRequest {
+        decision: decision.to_string(),
+    };
+    let Json(record) =
+        crate::conversation::decide_approval(State(state), headers, Query(q), Path(id), Json(body))
+            .await?;
+    // The renderer expects an envelope it can render or ignore; a redirect
+    // would navigate away from the queue, so the row simply reports the
+    // decision and the page reloads on the next data fetch.
+    Ok(Json(serde_json::json!({
+        "id": record.id,
+        "state": record.state,
+        "tool_name": record.tool_name,
+    })))
+}
 
 fn field_text(key: &str, label: &str, required: bool) -> WidgetFormField {
     WidgetFormField {
@@ -415,8 +533,8 @@ fn table_with_actions(
     columns: Vec<WidgetDataTableColumn>,
     endpoint: &str,
     row_actions: Vec<WidgetButton>,
-) -> RemoteWidget {
-    RemoteWidget::DataTable(WidgetDataTable {
+) -> SduiWidget {
+    SduiWidget::DataTable(WidgetDataTable {
         columns,
         data_endpoint: endpoint.into(),
         sortable: true,

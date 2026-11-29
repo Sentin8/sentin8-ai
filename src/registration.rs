@@ -22,6 +22,15 @@ const PG_ROLES: &[PgRole] = &[PgRole {
 }];
 
 const ADMIN_UI_PAGES: &[AdminUiPage] = &[
+    // First in the list on purpose: an approval is a blocked run. Every
+    // other page is observability, this one is the work queue.
+    AdminUiPage {
+        route: "approvals",
+        label: "Approvals",
+        ui_endpoint: "/v1/admin/ui/approvals",
+        data_endpoint: "/v1/admin/approvals",
+        icon: "0xe8b0",
+    },
     AdminUiPage {
         route: "prompts",
         label: "Prompts",

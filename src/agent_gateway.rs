@@ -244,6 +244,21 @@ async fn dispatch_http_action(
     let endpoint: String = row.get("endpoint");
     let method: String = row.get("method");
 
+    // Expand `{name}` placeholders from the tool-call arguments. The
+    // endpoint declares path parameters exactly as the owning service's
+    // route does; forwarding the template verbatim produces a route-miss
+    // at the owner, which the model would then read as "the action does
+    // not exist". A missing parameter is a caller error the model can
+    // correct, so it surfaces as an error rather than a silent empty
+    // segment (`/v1/cases//conclude`).
+    let endpoint = sentin8::registration::expand_endpoint(
+        &endpoint,
+        arguments.as_object().unwrap_or(&serde_json::Map::new()),
+    )
+    .map_err(|missing| {
+        format!("action '{action}' needs path parameters not supplied: {missing}")
+    })?;
+
     let cfg = sentin8::config::Sentin8Config::from_env();
     let url = format!("https://{}{}", cfg.platform_domain(&domain_key), endpoint);
 
@@ -413,6 +428,35 @@ mod tests {
         let b = Uuid::new_v4();
         assert_eq!(dispatch_key(a, b), dispatch_key(a, b));
         assert_ne!(dispatch_key(a, b), dispatch_key(b, a));
+    }
+
+    /// The `http_action` path must expand a declared endpoint template from
+    /// the tool-call arguments before building the URL. A regression here is
+    /// invisible in unit terms but fatal in production: the owning service
+    /// answers a route-miss and the model reports that the action does not
+    /// exist, while the registry row is perfectly correct.
+    #[test]
+    fn action_endpoint_templates_expand_from_arguments() {
+        // Pinned to the shapes bank8 declares today.
+        let args = serde_json::json!({ "id": "0f8fad5b-d9cb-469f-a165-70867728950e" });
+        let endpoint = sentin8::registration::expand_endpoint(
+            "/v1/cases/{id}/conclude",
+            args.as_object().unwrap(),
+        )
+        .expect("id present");
+        assert_eq!(
+            endpoint,
+            "/v1/cases/0f8fad5b-d9cb-469f-a165-70867728950e/conclude"
+        );
+
+        // A missing parameter must be an error, never a silent empty segment
+        // (`/v1/runs//regenerate` would otherwise match nothing).
+        let err = sentin8::registration::expand_endpoint(
+            "/v1/runs/{id}/regenerate",
+            serde_json::json!({}).as_object().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(err, "id");
     }
 
     #[test]

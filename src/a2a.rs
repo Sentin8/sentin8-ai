@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn gRPC_is_not_advertised() {
+    fn grpc_is_not_advertised() {
         // The facade offers HTTP+JSON only; advertising gRPC would be a lie.
         let card = agent_card("demo", "p", 1, &[], false).unwrap();
         assert!(!card

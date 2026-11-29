@@ -312,12 +312,21 @@ pub fn routes(
             "/v1/approvals/{id}/decide",
             post(crate::conversation::decide_approval),
         )
+        // POST aliases for the SDUI admin page's row actions (the renderer
+        // only issues POST for a row button, so each decision needs a
+        // verb-shaped path). They delegate to `decide_approval` with the
+        // decision fixed - one code path, two entry points.
+        .route(
+            "/v1/approvals/{id}/approve",
+            post(crate::admin_ui::approve_row),
+        )
+        .route("/v1/approvals/{id}/deny", post(crate::admin_ui::deny_row))
         // ── Budgets ──────────────────────────────────────────────
         .route(
             "/v1/budgets/{feature}",
             put(handlers::put_budget).delete(handlers::delete_budget),
         )
-        // POST alias for RFW row_action_post (renderer only supports POST)
+        // POST alias for SDUI row_action_post (renderer only supports POST)
         .route(
             "/v1/budgets/{feature}/delete",
             post(crate::ai_aliases::budget_delete),
@@ -346,7 +355,7 @@ pub fn routes(
             "/v1/filters/{name}",
             put(handlers::put_filter).delete(handlers::delete_filter),
         )
-        // POST alias for RFW row_action_post (renderer only supports POST)
+        // POST alias for SDUI row_action_post (renderer only supports POST)
         .route(
             "/v1/filters/{name}/delete",
             post(crate::ai_aliases::filter_delete),
@@ -371,7 +380,7 @@ pub fn routes(
             "/v1/internal/agent/execute",
             post(crate::conversation::internal_agent_step),
         )
-        // ── Admin UI (RFW - /) ───────────────────────────────
+        // ── Admin UI (SDUI - /) ───────────────────────────────
         .route("/v1/admin/ui/{*page}", get(crate::admin_ui::get_admin_ui))
         .route("/v1/admin/{resource}", get(crate::admin_ui::get_admin_data))
         // ── Traces ───────────────────────────────────────────────
