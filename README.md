@@ -25,11 +25,12 @@ resolved at call time - never stored material.
   churn (OpenAI, Anthropic, Ollama Cloud/Hosted, future providers). The
   adapter boundary isolates that churn behind two traits while the rest
   of the platform codes against prompt id + inference request/response.
-- **The fleet can be its own provider.** Sentin8:Infer serves chat
-  completions and embeddings over the OpenAI-compatible wire from
-  operator-enrolled model weights. It sits below the provider abstraction
-  rather than beside it: an in-fleet runtime and a hosted endpoint are
-  reached by the same adapter shape, so the policy plane (budgets,
+- **The fleet can be its own provider.** Sentin8:Infer performs AI
+  inference - text generation and embeddings - over the OpenAI-compatible
+  wire from operator-enrolled model weights. It sits below the provider
+  abstraction rather than beside it: an in-fleet runtime and a hosted
+  endpoint are reached by the same adapter shape, so the policy plane
+  (budgets,
   moderation, traces, routing) is unchanged whichever one answers.
 - **Model output is untrusted, and must still be useful.** The model never
 executes: it emits **tool calls** which a gateway validates against a
