@@ -49,6 +49,11 @@ pub struct AppState {
     /// Func URL is configured or the workload certificate is not ready yet
     /// (the gateway then denies `func_module` tools with a clear reason).
     pub func: Option<sentin8_func_sdk::client::FuncClient>,
+    /// The shared provider HTTP client. Built at boot with the `ai-proxy`
+    /// workload identity so a provider that terminates mTLS in-process (the
+    /// in-fleet model runtime) verifies the caller by certificate; plain
+    /// HTTP providers ignore the identity and use the bearer credential.
+    pub provider_http: reqwest::Client,
 }
 
 impl std::fmt::Debug for AppState {
@@ -736,7 +741,7 @@ async fn resolve_embedding_route(
     state: &AppState,
     env_id: Uuid,
 ) -> Result<std::sync::Arc<Route>, (StatusCode, String)> {
-    for provider in ["openai", "ollama", "vllm"] {
+    for provider in ["openai", "ollama", "infer"] {
         if let Some(route) = state.routes.resolve(&state.pool, env_id, provider).await {
             if route.embedder.is_some() {
                 return Ok(route);
@@ -1006,10 +1011,10 @@ async fn run_inference(
                     })
                 }),
         };
-        let client = reqwest::Client::new();
+        let client = &state.provider_http;
         let resp = state
             .router
-            .complete(&client, &primary_route, fallback_route.as_deref(), &req)
+            .complete(client, &primary_route, fallback_route.as_deref(), &req)
             .await
             .map_err(|e| match &e {
                 crate::providers::ProviderError::Terminal { message, .. } => {
@@ -1263,11 +1268,11 @@ pub async fn embeddings(
     .await?;
     let env_id = resolve_env_id(&a, body.target_env_id.as_deref())?;
     let (route, _) = route_for_env(&state, env_id, &body.model, None).await?;
-    let client = reqwest::Client::new();
+    let client = &state.provider_http;
     let resp = state
         .router
         .embed(
-            &client,
+            client,
             &route,
             &crate::providers::EmbeddingRequest {
                 model: body
@@ -1411,9 +1416,9 @@ pub async fn put_provider(
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
     if !matches!(
         provider.as_str(),
-        "openai" | "anthropic" | "ollama" | "vllm"
+        "openai" | "anthropic" | "ollama" | "infer"
     ) {
-        return Err(err_bad("provider must be openai|anthropic|ollama|vllm"));
+        return Err(err_bad("provider must be openai|anthropic|ollama|infer"));
     }
     if body.credential_ref.trim().is_empty() {
         return Err(err_bad(
@@ -1744,11 +1749,11 @@ pub async fn retrieval(
 
     // Embed the query via the env's first configured embedder.
     let route = resolve_embedding_route(&state, env_id).await?;
-    let client = reqwest::Client::new();
+    let client = &state.provider_http;
     let emb = state
         .router
         .embed(
-            &client,
+            client,
             &route,
             &crate::providers::EmbeddingRequest {
                 model: route.model.clone(),
@@ -2054,7 +2059,7 @@ pub async fn chat_stream(
     }
 
     let started = std::time::Instant::now();
-    let client = reqwest::Client::new();
+    let client = &state.provider_http;
     let model_inner = body
         .model
         .split_once('/')
@@ -3158,11 +3163,11 @@ pub async fn document_ingest(
 
     // 2. Embed the batch (provider router).
     let route = resolve_embedding_route(&state, env_id).await?;
-    let client = reqwest::Client::new();
+    let client = &state.provider_http;
     let emb = state
         .router
         .embed(
-            &client,
+            client,
             &route,
             &crate::providers::EmbeddingRequest {
                 model: body

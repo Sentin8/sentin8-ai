@@ -98,7 +98,7 @@ pub async fn get_admin_ui(
                             ("openai", "OpenAI"),
                             ("anthropic", "Anthropic"),
                             ("ollama", "Ollama Cloud"),
-                            ("vllm", "Self-hosted (vLLM)"),
+                            ("infer", "Self-hosted (Sentin8:Infer)"),
                         ],
                     ),
                     field_text("base_url", "Base URL", true),

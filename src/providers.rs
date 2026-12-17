@@ -148,8 +148,8 @@ pub async fn build_route(
             });
             (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
         }
-        "vllm" => {
-            let a = Arc::new(VllmAdapter {
+        "infer" => {
+            let a = Arc::new(InferAdapter {
                 base_url: base_url.to_string(),
             });
             (a.clone(), Some(a as Arc<dyn EmbeddingProvider>))
@@ -303,7 +303,7 @@ pub trait CompletionProvider: Send + Sync {
     /// Provider-side token streaming : yields incremental deltas
     /// straight from the provider's SSE stream. The default buffers -
     /// adapters that support SSE streaming override this (OpenAI-family and
-    /// Ollama Cloud/vLLM all speak the OpenAI `stream: true` surface).
+    /// the in-fleet runtime all speak the OpenAI `stream: true` surface).
     async fn complete_stream(
         &self,
         client: &reqwest::Client,
@@ -841,20 +841,19 @@ async fn openai_stream(
         (sse, None::<StreamDelta>),
         |(mut sse, mut terminal_pending)| async move {
             loop {
-                // A deferred finish_reason terminal flushes with the latest
-                // accumulated accounting (the usage frame arrives after it).
-                if let Some(mut d) = terminal_pending.take() {
-                    d.input_tokens = sse.input_tokens;
-                    d.output_tokens = sse.output_tokens;
-                    // AI-1: usage never arrived after finish_reason - the
-                    // flushed accounting is the estimate marker path.
-                    d.usage_estimated = !sse.saw_usage;
-                    return Some((Ok(d), (sse, None)));
-                }
                 if sse.finished {
                     return None;
                 }
                 let Some(line) = sse.next_line().await else {
+                    // The byte stream ended without a [DONE] marker: flush a
+                    // deferred terminal with whatever accounting accumulated
+                    // rather than dropping the answer.
+                    if let Some(mut d) = terminal_pending.take() {
+                        d.input_tokens = sse.input_tokens;
+                        d.output_tokens = sse.output_tokens;
+                        d.usage_estimated = !sse.saw_usage;
+                        return Some((Ok(d), (sse, None)));
+                    }
                     return None;
                 };
                 if line.is_empty() || line.starts_with("event:") {
@@ -897,10 +896,9 @@ async fn openai_stream(
                         }
                         if d.done {
                             // finish_reason stop: the usage frame typically
-                            // FOLLOWS (stream_options.include_usage). Defer the
-                            // terminal emission until the usage frame or [DONE]
-                            // flushes the accumulated accounting.
-                            sse.finished = false;
+                            // FOLLOWS (stream_options.include_usage). Keep
+                            // reading so that frame is merged into the
+                            // terminal; [DONE] or end-of-stream flushes it.
                             terminal_pending = Some(d);
                             continue;
                         }
@@ -1304,19 +1302,21 @@ impl EmbeddingProvider for OllamaCloudAdapter {
     }
 }
 
-/// Self-hosted OpenAI-compatible endpoint (vLLM-style) - isolation level 3
-/// dedicated-env deployments. Chat rides `/v1/chat/completions`,
-/// embeddings ride `/v1/embeddings` (vLLM serves the OpenAI surface).
+/// The in-fleet model runtime (Sentin8:Infer) over its OpenAI-compatible
+/// surface: chat rides `/v1/chat/completions`, embeddings ride
+/// `/v1/embeddings`. The runtime is a stateless compute leaf (infer
+/// DESIGN.md §1), so AI owns every bit of conversation state and hands it a
+/// complete, flattened message list per call.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct VllmAdapter {
-    /// Base URL, e.g. `http://vllm.internal:8000` (no trailing slash).
+pub struct InferAdapter {
+    /// Base URL, e.g. `https://infer.ops.sys.example` (no trailing slash).
     pub base_url: String,
 }
 
 #[async_trait::async_trait]
-impl CompletionProvider for VllmAdapter {
+impl CompletionProvider for InferAdapter {
     fn name(&self) -> &'static str {
-        "vllm"
+        "infer"
     }
 
     async fn complete(
@@ -1330,12 +1330,39 @@ impl CompletionProvider for VllmAdapter {
         };
         openai.complete(client, credential, req).await
     }
+
+    /// The runtime speaks the OpenAI SSE surface, so deltas are forwarded as
+    /// they are produced rather than synthesized from one buffered answer -
+    /// a streamed turn that arrives all at once is not streaming.
+    async fn complete_stream(
+        &self,
+        client: &reqwest::Client,
+        credential: &ProviderCredential,
+        req: &CompletionRequest,
+    ) -> Result<
+        std::pin::Pin<
+            Box<dyn tokio_stream::Stream<Item = Result<StreamDelta, ProviderError>> + Send>,
+        >,
+        ProviderError,
+    > {
+        openai_stream(client, &self.base_url, credential, req).await
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    /// The runtime reports authoritative usage on its terminal frame (it
+    /// tokenizes its own input, DESIGN.md invariant 4).
+    fn reports_stream_usage(&self) -> bool {
+        true
+    }
 }
 
 #[async_trait::async_trait]
-impl EmbeddingProvider for VllmAdapter {
+impl EmbeddingProvider for InferAdapter {
     fn name(&self) -> &'static str {
-        "vllm"
+        "infer"
     }
 
     async fn embed(

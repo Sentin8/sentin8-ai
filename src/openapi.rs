@@ -83,6 +83,14 @@ use crate::handlers;
         crate::conversation::list_approvals,
         crate::conversation::decide_approval,
         crate::conversation::internal_agent_step,
+        // Responses API (ai DESIGN §4.14) - item-shaped, AI-owned state
+        crate::responses_handlers::create_response,
+        crate::responses_handlers::get_response,
+        crate::responses_handlers::delete_response,
+        crate::responses_handlers::list_conversation_items,
+        crate::responses_handlers::create_conversation_items,
+        crate::responses_handlers::get_conversation_item,
+        crate::responses_handlers::delete_conversation_item,
     ),
     components(schemas(
         handlers::TargetEnvQuery,
@@ -129,6 +137,15 @@ use crate::handlers;
         crate::conversation::RunRecord,
         crate::conversation::AgentStepRequest,
         crate::conversation::AgentStepResponse,
+        // Responses API schemas
+        crate::responses_wire::ResponsesRequest,
+        crate::responses_wire::ResponseObject,
+        crate::responses_wire::ConversationObject,
+        crate::responses_wire::ResponsesTool,
+        crate::responses_wire::ResponsesUsage,
+        crate::responses_wire::CreateItemsBody,
+        crate::responses_wire::ItemListQuery,
+        crate::responses_wire::ItemListResponse,
     )),
     security(),
     tags(

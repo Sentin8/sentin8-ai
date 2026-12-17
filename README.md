@@ -42,6 +42,13 @@ before it does. This is what makes an agent loop both powerful and safe.
 history, so the next turn is conditioned on every prior one and on the
 results of the tools it called. Stateless single-shot prompting is
 available for templates, but it is not what "agent" means here.
+- **The stateful and stateless contracts are one split, made explicit.**
+`/v1/responses` is the item-shaped conversational surface: items in, ordered
+`message`/`function_call` items out, continuation by `previous_response_id`
+or by conversation. That history lives here, in AI's own tables, because the
+runtime is a stateless compute leaf - by the time a provider is called, the
+turn has been flattened to a complete message list and no service further
+down holds any of it.
 - **Every edge function can call an LLM.** A Sentin8:Func WASM module
 reaches inference through the `ai_infer` host function using its own
 workload certificate and a narrow `sentin8:ai:infer:write` grant - no

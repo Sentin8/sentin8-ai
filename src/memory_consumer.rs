@@ -167,6 +167,7 @@ pub async fn extract_for_run(
     pool: &sqlx::PgPool,
     routes: &std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: &crate::providers::ProviderRouter,
+    client: &reqwest::Client,
     job: &RunCompletedEnvelope,
 ) -> Result<Outcome, String> {
     // A run that did not complete did not establish anything durable.
@@ -236,7 +237,7 @@ pub async fn extract_for_run(
     // Resolve a route the same way a turn does, so extraction inherits the
     // residency gate, budgets, and moderation rather than bypassing them.
     let mut route = None;
-    for provider in ["openai", "anthropic", "ollama", "vllm"] {
+    for provider in ["openai", "anthropic", "ollama", "infer"] {
         if let Some(r) = routes.resolve(pool, job.env_id, provider).await {
             route = Some(r);
             break;
@@ -249,10 +250,9 @@ pub async fn extract_for_run(
         return Ok(Outcome::default());
     };
 
-    let client = reqwest::Client::new();
     let reply = router
         .complete(
-            &client,
+            client,
             &route,
             None,
             &crate::providers::CompletionRequest {

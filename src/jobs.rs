@@ -51,6 +51,7 @@ pub fn spawn_embedding_consumer(
     bus_client: sentin8::bus::client::BusClient,
     routes: std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: std::sync::Arc<crate::providers::ProviderRouter>,
+    client: reqwest::Client,
 ) {
     tokio::spawn(async move {
         tracing::info!("ai embedding-job consumer started");
@@ -75,7 +76,8 @@ pub fn spawn_embedding_consumer(
                         match serde_json::from_value::<EmbeddingJobEnvelope>(msg.payload.clone()) {
                             Ok(job) => {
                                 let outcome =
-                                    process_embedding_job(&pool, &routes, &router, &job).await;
+                                    process_embedding_job(&pool, &routes, &router, &client, &job)
+                                        .await;
                                 match outcome {
                                     Ok(n) => {
                                         tracing::info!(job = %job.job_id, chunks = n, "embedding job completed")
@@ -123,6 +125,7 @@ pub fn spawn_memory_consumer(
     bus_client: sentin8::bus::client::BusClient,
     routes: std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: std::sync::Arc<crate::providers::ProviderRouter>,
+    client: reqwest::Client,
 ) {
     tokio::spawn(async move {
         tracing::info!("ai memory-extraction consumer started");
@@ -148,7 +151,7 @@ pub fn spawn_memory_consumer(
                             msg.payload.clone(),
                         ) {
                             Ok(job) => match crate::memory_consumer::extract_for_run(
-                                &pool, &routes, &router, &job,
+                                &pool, &routes, &router, &client, &job,
                             )
                             .await
                             {
@@ -190,10 +193,11 @@ async fn process_embedding_job(
     pool: &sqlx::PgPool,
     routes: &std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: &crate::providers::ProviderRouter,
+    client: &reqwest::Client,
     job: &EmbeddingJobEnvelope,
 ) -> Result<usize, String> {
     let mut route = None;
-    for provider in ["openai", "ollama", "vllm"] {
+    for provider in ["openai", "ollama", "infer"] {
         if let Some(r) = routes.resolve(pool, job.env_id, provider).await {
             if r.embedder.is_some() {
                 route = Some(r);
@@ -207,10 +211,9 @@ async fn process_embedding_job(
         .iter()
         .map(|c| c.text.clone())
         .collect::<Vec<_>>();
-    let client = reqwest::Client::new();
     let emb = router
         .embed(
-            &client,
+            client,
             &route,
             &crate::providers::EmbeddingRequest {
                 model: job
@@ -328,6 +331,7 @@ pub fn spawn_summary_consumer(
     bus_client: sentin8::bus::client::BusClient,
     routes: std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: std::sync::Arc<crate::providers::ProviderRouter>,
+    client: reqwest::Client,
 ) {
     tokio::spawn(async move {
         tracing::info!("ai summary/classification consumer started");
@@ -353,7 +357,9 @@ pub fn spawn_summary_consumer(
                         }
                         match serde_json::from_value::<CompletionJobEnvelope>(msg.payload.clone()) {
                             Ok(job) => {
-                                match process_completion_job(&pool, &routes, &router, &job).await {
+                                match process_completion_job(&pool, &routes, &router, &client, &job)
+                                    .await
+                                {
                                     Ok(summary) => {
                                         tracing::info!(job = %job.job_id, "async completion job completed");
                                         // Emit the reply event (self-contained) so the
@@ -455,18 +461,19 @@ async fn process_completion_job(
     pool: &sqlx::PgPool,
     routes: &std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: &crate::providers::ProviderRouter,
+    client: &reqwest::Client,
     job: &CompletionJobEnvelope,
 ) -> Result<String, String> {
     let mut route = None;
-    for provider in ["openai", "anthropic", "ollama", "vllm"] {
+    for provider in ["openai", "anthropic", "ollama", "infer"] {
         if let Some(r) = routes.resolve(pool, job.env_id, provider).await {
             route = Some(r);
             break;
         }
     }
     let route = route.ok_or_else(|| "no completion provider configured".to_string())?;
-    let client = reqwest::Client::new();
     let mut messages = Vec::new();
+    let client = client;
     if let Some(name) = &job.prompt_name {
         // Prompt config resolution WITHOUT an RLS tx (jobs run with the env
         // context of the event); resolve via a short tx.
@@ -559,6 +566,7 @@ pub fn spawn_document_consumer(
     routes: std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: std::sync::Arc<crate::providers::ProviderRouter>,
     storage: sentin8_storage_sdk::client::StorageClient,
+    client: reqwest::Client,
 ) {
     tokio::spawn(async move {
         tracing::info!("ai document-pipeline consumer started");
@@ -585,8 +593,10 @@ pub fn spawn_document_consumer(
                         }
                         match serde_json::from_value::<DocumentJobEnvelope>(msg.payload.clone()) {
                             Ok(job) => {
-                                match process_document_job(&pool, &routes, &router, &storage, &job)
-                                    .await
+                                match process_document_job(
+                                    &client, &pool, &routes, &router, &storage, &job,
+                                )
+                                .await
                                 {
                                     Ok(n) => {
                                         tracing::info!(document = %job.document_id, chunks = n, "document pipeline completed");
@@ -645,6 +655,7 @@ pub fn spawn_document_consumer(
 /// Document pipeline step: Storage fetch → chunk → embed → persist
 /// (extract happens upstream - the event carries the extracted-text key).
 async fn process_document_job(
+    client: &reqwest::Client,
     pool: &sqlx::PgPool,
     routes: &std::sync::Arc<crate::provider_routes::ProviderRouteCache>,
     router: &crate::providers::ProviderRouter,
@@ -690,7 +701,7 @@ async fn process_document_job(
         data_scope: job.data_scope.clone(),
         source_id: Some(job.document_id.clone()),
     };
-    process_embedding_job(pool, routes, router, &job_env).await
+    process_embedding_job(pool, routes, router, client, &job_env).await
 }
 
 #[cfg(test)]

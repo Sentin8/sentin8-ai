@@ -35,7 +35,7 @@ pub async fn build_state(
     // Seed the platform default eagerly so the first request in a fresh env
     // does not pay two lookups, and so `/v1/health` can report readiness.
     if let Some(platform_env) = sentin8_system_env_id_opt(&core.pool).await {
-        for provider in ["openai", "anthropic", "ollama", "vllm"] {
+        for provider in ["openai", "anthropic", "ollama", "infer"] {
             let _ = route_cache
                 .resolve(&core.pool, platform_env, provider)
                 .await;
@@ -145,6 +145,10 @@ pub async fn build_state(
     let router_arc = std::sync::Arc::new(ProviderRouter::default());
     let storage_for_jobs = storage_client.clone();
 
+    // One cert-presenting provider client for the request path and every
+    // consumer: a job's embed/completion call reaches the in-fleet runtime
+    // exactly like a user turn does.
+    let provider_http = provider_http_client(&ai_cert);
     let state = AppState {
         config: Arc::new(config.clone()),
         pool: core.pool.clone(),
@@ -160,18 +164,21 @@ pub async fn build_state(
         storage: storage_client,
         flow: flow_client,
         func: func_client,
+        provider_http: provider_http.clone(),
     };
     crate::jobs::spawn_embedding_consumer(
         core.pool.clone(),
         bus_client.clone(),
         Arc::clone(&route_cache),
         std::sync::Arc::clone(&router_arc),
+        provider_http.clone(),
     );
     crate::jobs::spawn_summary_consumer(
         core.pool.clone(),
         bus_client.clone(),
         Arc::clone(&route_cache),
         std::sync::Arc::clone(&router_arc),
+        provider_http.clone(),
     );
     // Memory extraction (ai DESIGN.md §4.11): reacts to run:completed on the
     // Bus, so no turn handler ever waits on the extractor.
@@ -180,6 +187,7 @@ pub async fn build_state(
         bus_client.clone(),
         Arc::clone(&route_cache),
         std::sync::Arc::clone(&router_arc),
+        provider_http.clone(),
     );
     // Document pipeline - document.uploaded → Storage fetch →
     // chunk → embed → persist.
@@ -189,6 +197,7 @@ pub async fn build_state(
         Arc::clone(&route_cache),
         router_arc,
         storage_for_jobs,
+        provider_http.clone(),
     );
     // Maintenance schedules (SDD §2.4) are declarative - the
     // registration's `schedules` section provisions them at enroll
@@ -228,6 +237,51 @@ async fn sentin8_system_env_id(pool: &sqlx::PgPool) -> uuid::Uuid {
     })
 }
 
+/// The shared provider HTTP client.
+///
+/// Built with the `ai-proxy` workload identity so a provider that terminates
+/// mTLS in-process (the in-fleet model runtime) verifies the caller by
+/// certificate - the same trust model every cert-facing service uses. A
+/// provider speaking plain HTTP ignores the identity and authenticates with
+/// its bearer credential, so one client serves every route.
+///
+/// The STREAMING builder is deliberate: `build_mtls_client` caps a whole
+/// request at 10s, which is the right contract for an identity probe and the
+/// wrong one for generation - a CPU-bound completion legitimately runs far
+/// longer, and the cap would abort it mid-answer. The streaming variant keeps
+/// only the connect timeout, which is what bounds a dead endpoint.
+fn provider_http_client(
+    identity: &Result<sentin8::auth::m2m::WorkloadCertificate, sentin8::auth::m2m::M2mError>,
+) -> reqwest::Client {
+    match identity {
+        Ok(cert) => {
+            let config = sentin8::middleware::mtls::MtlsConfig::new(
+                &cert.ca_cert_path,
+                &cert.cert_path,
+                &cert.key_path,
+            );
+            match sentin8::middleware::mtls::build_mtls_streaming_client(&config) {
+                Ok(client) => client,
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        "AI provider client: mTLS build failed - falling back to a plain client \
+                         (the in-fleet runtime edge will refuse until the next boot)"
+                    );
+                    reqwest::Client::builder()
+                        .use_rustls_tls()
+                        .build()
+                        .unwrap_or_else(|_| reqwest::Client::new())
+                }
+            }
+        }
+        Err(_) => reqwest::Client::builder()
+            .use_rustls_tls()
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new()),
+    }
+}
+
 /// Add this service's routes onto the shell-provided router. The shell
 /// owns the boot sequence, state binding, OpenAPI merge and the standard
 /// middleware stack; this adds ONLY routes (including the service's own
@@ -261,6 +315,16 @@ pub fn routes(
         .route("/v1/retrieval", post(handlers::retrieval))
         // ── Agent runtime (§4.1) ───────────────────────────────────
         .route("/v1/agent/execute", post(handlers::agent_execute))
+        // Responses API - the item-shaped chat contract, AI-owned state
+        .route(
+            "/v1/responses",
+            post(crate::responses_handlers::create_response),
+        )
+        .route(
+            "/v1/responses/{id}",
+            get(crate::responses_handlers::get_response)
+                .delete(crate::responses_handlers::delete_response),
+        )
         // Conversations (the multi-turn transcript plane)
         .route(
             "/v1/conversations",
@@ -275,6 +339,17 @@ pub fn routes(
         .route(
             "/v1/conversations/{id}/messages",
             get(crate::conversation::list_messages),
+        )
+        // Responses-compatible item views over the same transcript
+        .route(
+            "/v1/conversations/{id}/items",
+            get(crate::responses_handlers::list_conversation_items)
+                .post(crate::responses_handlers::create_conversation_items),
+        )
+        .route(
+            "/v1/conversations/{id}/items/{item_id}",
+            get(crate::responses_handlers::get_conversation_item)
+                .delete(crate::responses_handlers::delete_conversation_item),
         )
         // Turns - one bounded agent turn
         .route(

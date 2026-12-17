@@ -105,6 +105,7 @@ const SQL_6_EVALUATION: &str = include_str!("../sql/v6_evaluation.sql");
 const SQL_7_MEMORY: &str = include_str!("../sql/v7_memory.sql");
 /// v8 - MCP servers + discovered tools (ai DESIGN.md §4.7, AIFIRST-3).
 const SQL_8_MCP: &str = include_str!("../sql/v8_mcp.sql");
+const SQL_9_RESPONSES: &str = include_str!("../sql/v9_responses.sql");
 
 /// Serialize the utoipa OpenAPI spec (used for the `all` and `openapi` sections).
 
@@ -116,7 +117,7 @@ const POLICIES: &[PolicySetDecl] = &[
     PolicySetDecl {
         policy_set_name: "scope-mirror",
         description: "Action-granular scope permits for sentin8:ai over the LIVE effective scope set. Enforced - step 5 is the only gate.",
-        policies: "permit(principal, action == Action::\"sentin8:ai:completion:write\", resource) when { principal.scopes.contains(\"sentin8:ai:completion:write\") };\npermit(principal, action == Action::\"sentin8:ai:chat:write\", resource) when { principal.scopes.contains(\"sentin8:ai:chat:write\") };\npermit(principal, action == Action::\"sentin8:ai:embedding:write\", resource) when { principal.scopes.contains(\"sentin8:ai:embedding:write\") };\npermit(principal, action == Action::\"sentin8:ai:retrieval:read\", resource) when { principal.scopes.contains(\"sentin8:ai:retrieval:read\") };\npermit(principal, action == Action::\"sentin8:ai:prompt:read\", resource) when { principal.scopes.contains(\"sentin8:ai:prompt:read\") || principal.scopes.contains(\"sentin8:ai:prompt:write\") };\npermit(principal, action == Action::\"sentin8:ai:prompt:write\", resource) when { principal.scopes.contains(\"sentin8:ai:prompt:write\") };\npermit(principal, action == Action::\"sentin8:ai:conversation:read\", resource) when { principal.scopes.contains(\"sentin8:ai:conversation:read\") || principal.scopes.contains(\"sentin8:ai:conversation:write\") };\npermit(principal, action == Action::\"sentin8:ai:conversation:write\", resource) when { principal.scopes.contains(\"sentin8:ai:conversation:write\") };\npermit(principal, action == Action::\"sentin8:ai:agent:run\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:run\") };\npermit(principal, action == Action::\"sentin8:ai:agent:read\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:read\") || principal.scopes.contains(\"sentin8:ai:agent:write\") };\npermit(principal, action == Action::\"sentin8:ai:agent:write\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:write\") };\npermit(principal, action == Action::\"sentin8:ai:agent:approve\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:approve\") || principal.scopes.contains(\"sentin8:ai:agent:write\") };\npermit(principal, action == Action::\"sentin8:ai:tool:read\", resource) when { principal.scopes.contains(\"sentin8:ai:tool:read\") || principal.scopes.contains(\"sentin8:ai:tool:write\") };\npermit(principal, action == Action::\"sentin8:ai:tool:write\", resource) when { principal.scopes.contains(\"sentin8:ai:tool:write\") };\npermit(principal, action == Action::\"sentin8:ai:infer:write\", resource) when { principal.scopes.contains(\"sentin8:ai:infer:write\") };",
+        policies: "permit(principal, action == Action::\"sentin8:ai:completion:write\", resource) when { principal.scopes.contains(\"sentin8:ai:completion:write\") };\npermit(principal, action == Action::\"sentin8:ai:chat:write\", resource) when { principal.scopes.contains(\"sentin8:ai:chat:write\") };\npermit(principal, action == Action::\"sentin8:ai:embedding:write\", resource) when { principal.scopes.contains(\"sentin8:ai:embedding:write\") };\npermit(principal, action == Action::\"sentin8:ai:retrieval:read\", resource) when { principal.scopes.contains(\"sentin8:ai:retrieval:read\") };\npermit(principal, action == Action::\"sentin8:ai:prompt:read\", resource) when { principal.scopes.contains(\"sentin8:ai:prompt:read\") || principal.scopes.contains(\"sentin8:ai:prompt:write\") };\npermit(principal, action == Action::\"sentin8:ai:prompt:write\", resource) when { principal.scopes.contains(\"sentin8:ai:prompt:write\") };\npermit(principal, action == Action::\"sentin8:ai:conversation:read\", resource) when { principal.scopes.contains(\"sentin8:ai:conversation:read\") || principal.scopes.contains(\"sentin8:ai:conversation:write\") };\npermit(principal, action == Action::\"sentin8:ai:conversation:write\", resource) when { principal.scopes.contains(\"sentin8:ai:conversation:write\") };\npermit(principal, action == Action::\"sentin8:ai:responses:read\", resource) when { principal.scopes.contains(\"sentin8:ai:responses:read\") || principal.scopes.contains(\"sentin8:ai:responses:write\") };\npermit(principal, action == Action::\"sentin8:ai:responses:write\", resource) when { principal.scopes.contains(\"sentin8:ai:responses:write\") };\npermit(principal, action == Action::\"sentin8:ai:agent:run\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:run\") };\npermit(principal, action == Action::\"sentin8:ai:agent:read\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:read\") || principal.scopes.contains(\"sentin8:ai:agent:write\") };\npermit(principal, action == Action::\"sentin8:ai:agent:write\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:write\") };\npermit(principal, action == Action::\"sentin8:ai:agent:approve\", resource) when { principal.scopes.contains(\"sentin8:ai:agent:approve\") || principal.scopes.contains(\"sentin8:ai:agent:write\") };\npermit(principal, action == Action::\"sentin8:ai:tool:read\", resource) when { principal.scopes.contains(\"sentin8:ai:tool:read\") || principal.scopes.contains(\"sentin8:ai:tool:write\") };\npermit(principal, action == Action::\"sentin8:ai:tool:write\", resource) when { principal.scopes.contains(\"sentin8:ai:tool:write\") };\npermit(principal, action == Action::\"sentin8:ai:infer:write\", resource) when { principal.scopes.contains(\"sentin8:ai:infer:write\") };",
         schema: None,
         mode: "enforced",
         default_enabled: true,
@@ -258,6 +259,12 @@ const M2M_GRANTS: &[sentin8::registration::M2mGrant] = &[
             "sentin8:cron:write",
             "sentin8:storage:env:read",
             "sentin8:storage:env:write",
+            // The in-fleet model runtime edge: AI is the caller that reaches
+            // Sentin8:Infer as a provider (ai DESIGN.md §1 - the runtime is
+            // a stateless compute leaf, AI owns the conversation state).
+            "sentin8:infer:chat:write",
+            "sentin8:infer:embeddings:write",
+            "sentin8:infer:model:read",
         ],
     },
     sentin8::registration::M2mGrant {
@@ -299,6 +306,9 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
             AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:prompt:write"),
             AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:conversation:read"),
             AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:conversation:write"),
+            // Responses API (ai DESIGN §4.14): the stateful chat contract.
+            AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:responses:read"),
+            AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:responses:write"),
             AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:agent:run"),
             AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:agent:read"),
             AdminScope::Tuple("sentin8:ai:admin", "sentin8:ai:agent:write"),
@@ -358,6 +368,11 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
                 version: 8,
                 name: "mcp",
                 sql: SQL_8_MCP,
+            },
+            SqlMigration {
+                version: 9,
+                name: "responses",
+                sql: SQL_9_RESPONSES,
             },
         ],
         pg_roles: PG_ROLES,

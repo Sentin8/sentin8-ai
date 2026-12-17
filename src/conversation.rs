@@ -39,11 +39,19 @@ fn scopes_of(a: &auth::AuthContext) -> Vec<String> {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateConversationRequest {
-    /// Agent name to bind. Required - a conversation without an agent has no
-    /// prompt, no tools, and no policy.
-    pub agent_name: String,
+    /// Agent name to bind. Optional: an agent-bound conversation runs turns
+    /// through the agent loop, while an agent-less one is a bare transcript
+    /// driven by the Responses API (`POST /v1/responses`).
+    #[serde(default)]
+    pub agent_name: Option<String>,
     #[serde(default)]
     pub title: String,
+    /// Initial items (Responses-compatible: up to 20).
+    #[serde(default)]
+    pub items: Option<Vec<serde_json::Value>>,
+    /// Caller metadata (Responses-compatible).
+    #[serde(default)]
+    pub metadata: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -107,23 +115,29 @@ pub async fn create_conversation(
     let env_id = crate::handlers::resolve_env_id_pub(&a, q.target_env_id.as_deref())?;
 
     let mut tx = crate::handlers::begin_agent_tx(&state.pool, env_id, &a).await?;
-    let agent_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM ai.agents WHERE env_id = $1 AND name = $2 AND status = 'active'",
-    )
-    .bind(env_id)
-    .bind(&body.agent_name)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(crate::handlers::err_db_pub)?;
-    let agent_id = agent_id.ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            format!("agent '{}' not found", body.agent_name),
-        )
-    })?;
+    // An agent-less conversation is a Responses transcript: no prompt, no
+    // tools, no policy - the model turn is supplied per request by
+    // `POST /v1/responses`. An agent-bound one runs the agent loop.
+    let agent_id: Option<Uuid> = match body.agent_name.as_deref().filter(|n| !n.is_empty()) {
+        Some(name) => {
+            let id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM ai.agents WHERE env_id = $1 AND name = $2 AND status = 'active'",
+            )
+            .bind(env_id)
+            .bind(name)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(crate::handlers::err_db_pub)?;
+            Some(id.ok_or_else(|| (StatusCode::NOT_FOUND, format!("agent '{name}' not found")))?)
+        }
+        None => None,
+    };
 
     let title = if body.title.trim().is_empty() {
-        format!("Conversation with {}", body.agent_name)
+        match body.agent_name.as_deref() {
+            Some(name) => format!("Conversation with {name}"),
+            None => "Conversation".to_string(),
+        }
     } else {
         body.title.clone()
     };
@@ -142,11 +156,37 @@ pub async fn create_conversation(
     .fetch_one(&mut *tx)
     .await
     .map_err(crate::handlers::err_db_pub)?;
+    let conversation_id: Uuid = row.get("id");
+    // Seed the transcript when items were supplied (a Responses
+    // conversation opened with history).
+    if let Some(items) = body.items.as_deref().filter(|i| !i.is_empty()) {
+        crate::responses_wire::validate_items(items)?;
+        crate::responses_store::append_items(&mut tx, env_id, conversation_id, items)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    // Caller metadata (the Responses conversation object carries it; the
+    // agent plane leaves it out). Stored on the row so a later GET returns
+    // the same object.
+    if let Some(metadata) = body.metadata.as_ref() {
+        crate::responses_wire::validate_metadata(metadata)?;
+        let md = serde_json::to_value(metadata).unwrap_or_default();
+        sqlx::query("UPDATE ai.conversations SET metadata = $2 WHERE id = $1 AND env_id = $3")
+            .bind(conversation_id)
+            .bind(&md)
+            .bind(env_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::handlers::err_db_pub)?;
+    }
     crate::handlers::emit_event_tx(
         &mut tx,
         env_id,
         "sentin8:ai:conversation:created",
-        &serde_json::json!({ "conversation_id": row.get::<Uuid, _>("id"), "agent": body.agent_name }),
+        &serde_json::json!({
+            "conversation_id": conversation_id,
+            "agent": body.agent_name,
+        }),
     )
     .await?;
     tx.commit().await.map_err(crate::handlers::err_db_pub)?;
@@ -817,11 +857,11 @@ pub async fn post_turn(
         // retrieval can enforce the same boundary (DESIGN.md §4.11).
         primary_region = primary.region.clone();
 
-        let client = reqwest::Client::new();
+        let client = &state.provider_http;
         let started = std::time::Instant::now();
         let resp = match state
             .router
-            .complete(&client, &primary, fallback.as_deref(), &req)
+            .complete(client, &primary, fallback.as_deref(), &req)
             .await
         {
             Ok(r) => r,

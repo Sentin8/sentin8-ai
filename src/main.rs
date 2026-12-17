@@ -51,6 +51,12 @@ mod providers;
 mod rate_limit;
 mod registration;
 mod residency;
+#[allow(dead_code)]
+mod responses_handlers;
+#[allow(dead_code)]
+mod responses_store;
+#[allow(dead_code)]
+mod responses_wire;
 mod safety;
 #[allow(dead_code)]
 mod server;
