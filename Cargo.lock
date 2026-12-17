@@ -4200,7 +4200,7 @@ dependencies = [
 [[package]]
 name = "sentin8-cron-client"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-cron?tag=cron-sdk-v1.0.1#59e79ffd3dfad00a3bc41c5d995c9f302dceef14"
+source = "git+https://github.com/Sentin8/sentin8-cron?tag=cron-sdk-v1.0.5#d23ac5a7887ea6dbfbf0537ad0da65fe4f3903f3"
 dependencies = [
  "chrono",
  "reqwest 0.12.28",
@@ -4215,7 +4215,7 @@ dependencies = [
 [[package]]
 name = "sentin8-cron-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-cron?tag=cron-sdk-v1.0.1#59e79ffd3dfad00a3bc41c5d995c9f302dceef14"
+source = "git+https://github.com/Sentin8/sentin8-cron?tag=cron-sdk-v1.0.5#d23ac5a7887ea6dbfbf0537ad0da65fe4f3903f3"
 dependencies = [
  "chrono",
  "serde",
@@ -4226,7 +4226,7 @@ dependencies = [
 [[package]]
 name = "sentin8-cron-sdk"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-cron?tag=cron-sdk-v1.0.1#59e79ffd3dfad00a3bc41c5d995c9f302dceef14"
+source = "git+https://github.com/Sentin8/sentin8-cron?tag=cron-sdk-v1.0.5#d23ac5a7887ea6dbfbf0537ad0da65fe4f3903f3"
 dependencies = [
  "sentin8-cron-client",
  "sentin8-cron-contracts",
@@ -4283,7 +4283,7 @@ dependencies = [
 [[package]]
 name = "sentin8-flow-client"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-flow?tag=flow-sdk-v1.0.1#8f0e8991954d9c5e27380d8de9cda70e22936717"
+source = "git+https://github.com/Sentin8/sentin8-flow?tag=flow-sdk-v1.0.5#9bcaab5d01c62abaf32f523361fa7817201bfe81"
 dependencies = [
  "reqwest 0.12.28",
  "sentin8-flow-contracts",
@@ -4299,7 +4299,7 @@ dependencies = [
 [[package]]
 name = "sentin8-flow-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-flow?tag=flow-sdk-v1.0.1#8f0e8991954d9c5e27380d8de9cda70e22936717"
+source = "git+https://github.com/Sentin8/sentin8-flow?tag=flow-sdk-v1.0.5#9bcaab5d01c62abaf32f523361fa7817201bfe81"
 dependencies = [
  "chrono",
  "serde",
@@ -4311,7 +4311,7 @@ dependencies = [
 [[package]]
 name = "sentin8-flow-sdk"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-flow?tag=flow-sdk-v1.0.1#8f0e8991954d9c5e27380d8de9cda70e22936717"
+source = "git+https://github.com/Sentin8/sentin8-flow?tag=flow-sdk-v1.0.5#9bcaab5d01c62abaf32f523361fa7817201bfe81"
 dependencies = [
  "sentin8-flow-client",
  "sentin8-flow-contracts",
@@ -4570,7 +4570,7 @@ dependencies = [
 [[package]]
 name = "sentin8-storage-client"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.1#9babb57795399cbc09bc3436110ce5b27f6b0709"
+source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.4#d169bd07b3d5afb3626d17d1c67f77f76b7298e1"
 dependencies = [
  "reqwest 0.12.28",
  "sentin8-m2m",
@@ -4585,7 +4585,7 @@ dependencies = [
 [[package]]
 name = "sentin8-storage-contracts"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.1#9babb57795399cbc09bc3436110ce5b27f6b0709"
+source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.4#d169bd07b3d5afb3626d17d1c67f77f76b7298e1"
 dependencies = [
  "chrono",
  "serde",
@@ -4596,7 +4596,7 @@ dependencies = [
 [[package]]
 name = "sentin8-storage-sdk"
 version = "1.0.0"
-source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.1#9babb57795399cbc09bc3436110ce5b27f6b0709"
+source = "git+https://github.com/Sentin8/sentin8-storage?tag=storage-sdk-v1.0.4#d169bd07b3d5afb3626d17d1c67f77f76b7298e1"
 dependencies = [
  "sentin8-storage-client",
  "sentin8-storage-contracts",
