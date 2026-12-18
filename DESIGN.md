@@ -542,7 +542,7 @@ erDiagram
         bigint output_tokens
         numeric amount
         string currency
-        bool settled "pushed to bill8"
+        bool settled "pushed to example"
     }
     EVAL_BASELINES {
         uuid id PK
@@ -560,7 +560,7 @@ erDiagram
 | `ai.mcp_servers` | env-scoped | Credential is a reference; `streamable_http` is the only accepted transport; the URL is scheme-checked at registration, never at dispatch |
 | `ai.mcp_tools` | env-scoped | `exposed_name` is `UNIQUE (env_id, exposed_name)` so two servers cannot both own `search` |
 | `ai.memories` | holder-scoped | `owner_sub` + `sentin8_current_subject_id()`; `region` records where the content originated |
-| `ai.cost_ledger` | env-scoped | Append-only; `settled` flips when `bill8` acknowledges, never on push attempt |
+| `ai.cost_ledger` | env-scoped | Append-only; `settled` flips when `example` acknowledges, never on push attempt |
 | `ai.eval_baselines` | env-scoped | One row per (prompt, version, metric); the gate compares against the previous version's row |
 
 Two capabilities deliberately add **no** table:
@@ -1474,7 +1474,7 @@ arrives all at once is not streaming.
   `SENTIN8_OTEL_ENDPOINT` is set.
 - **Cost attribution**: a run's charge lands in `ai.cost_ledger` in the same
   transaction that closes the run, priced from `ai.price_book`. Settlement is
-  a Bus consumer on `sentin8:ai:run:completed` posting to Bank8:Bill's public
+  a Bus consumer on `sentin8:ai:run:completed` posting to the billing service's public
   API - never a call from a handler, and `settled` flips only on
   acknowledgement so a billing outage does not lose a charge.
 - **Injection defence is layered, and the structural layer is the load-bearing

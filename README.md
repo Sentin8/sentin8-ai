@@ -125,7 +125,7 @@ graph TD
     subgraph Cost and evidence
         Y2 --> CL[cost_ledger charge per run × model]
         CL --> PB[price_book rates per env]
-        CL --> SETTLE[settlement consumer → Bill8]
+        CL --> SETTLE[settlement consumer → Example]
         Y2 --> EV[run completes → evaluations + baselines]
         EV --> GATE[promotion gate refuses a regression]
         Y2 --> EVID[AI-Act evidence pack from live rows]

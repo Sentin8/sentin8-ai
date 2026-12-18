@@ -437,7 +437,7 @@ mod tests {
     /// exist, while the registry row is perfectly correct.
     #[test]
     fn action_endpoint_templates_expand_from_arguments() {
-        // Pinned to the shapes bank8 declares today.
+        // Pinned to the shapes example declares today.
         let args = serde_json::json!({ "id": "0f8fad5b-d9cb-469f-a165-70867728950e" });
         let endpoint = sentin8::registration::expand_endpoint(
             "/v1/cases/{id}/conclude",
