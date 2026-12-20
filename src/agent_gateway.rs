@@ -273,6 +273,10 @@ async fn dispatch_http_action(
     let builder = builder
         .header(axum::http::header::AUTHORIZATION.as_str(), d.bearer)
         .header("x-sentin8-correlation-id", d.correlation_id)
+        // The platform tenancy contract: the owner resolves the tenant from
+        // the request, not the hostname. The owner URL is the platform-plane
+        // domain, whose TLS mapping pins the SYSTEM env.
+        .header("x-sentin8-target-env-id", d.env_id.to_string())
         .timeout(std::time::Duration::from_millis(if spec.timeout_ms <= 0 {
             30000
         } else {
