@@ -303,6 +303,7 @@ async fn persist_turn(
                 crate::providers::ChatMessage {
                     role: "assistant".into(),
                     content: content.to_string(),
+                    images: Vec::new(),
                     tool_calls: if tool_calls.is_empty() {
                         None
                     } else {

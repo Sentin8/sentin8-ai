@@ -6,9 +6,10 @@
 ## 1. Summary
 
 Sentin8:AI is the platform's AI capability layer: a prompt registry with
-versioning, inference primitives (completion, chat, streaming, embeddings)
-routed over a pluggable model-provider layer, permission-filtered hybrid
-retrieval, and a **multi-turn agent plane** - conversations with persisted
+versioning, inference primitives (completion, chat, streaming, embeddings,
+vision input on chat) routed over a pluggable model-provider layer,
+permission-filtered hybrid retrieval, and a **multi-turn agent plane** -
+conversations with persisted
 transcript, native tool calling, a tenant-authorable tool registry, and
 bounded runs with human approval for irreversible actions. It also owns
 token budgets with cost gating and full observability (traces, Stat
@@ -198,6 +199,11 @@ graph TD
 - **`ProviderCredential`** - bearer API key or `x-api-key` header,
   resolved per call from a secret reference; never logged, never
   persisted.
+- **`ImagePart` + `ChatMessage.images`** - base64 image content parts on a
+  chat user message (ai DESIGN.md §4.15). The providers' `models` catalog
+  declares which wire models read images (`{"name": ..., "vision": true}`);
+  an image request to an undeclared model is a 422, and bytes are skipped on
+  serialisation so no log, trace or cache key carries them.
 - **`Tool`** - a tenant-authored capability: model-facing name and
   description, JSON Schema input, `kind` (`http_action` | `flow_workflow` |
   `func_module` | `builtin`), a target reference, `required_scope`,

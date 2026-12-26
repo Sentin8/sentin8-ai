@@ -60,6 +60,7 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "tls-native-tls", "postgr
 # Valkey GLIDE - the platform's mandated client engine (group DESIGN.md §3.1).
 valkey-glide = "0.9.0"
 sha2 = "0.10"
+base64 = "0.22"
 dotenvy = "0.15"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }

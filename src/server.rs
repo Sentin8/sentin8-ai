@@ -301,8 +301,22 @@ pub fn routes(
             axum::routing::delete(handlers::delete_prompt),
         )
         // ── Inference primitives ───────────────────────────────────
-        .route("/v1/chat", post(handlers::chat))
-        .route("/v1/chat/stream", post(handlers::chat_stream))
+        // A chat request may carry base64 image parts (ai DESIGN.md §4.15):
+        // the default 2 MiB body cap would refuse every real capture, so the
+        // two chat routes raise it to the vision bound. Every other route
+        // keeps the small default.
+        .route(
+            "/v1/chat",
+            post(handlers::chat).layer(axum::extract::DefaultBodyLimit::max(
+                crate::vision::VISION_BODY_LIMIT_BYTES,
+            )),
+        )
+        .route(
+            "/v1/chat/stream",
+            post(handlers::chat_stream).layer(axum::extract::DefaultBodyLimit::max(
+                crate::vision::VISION_BODY_LIMIT_BYTES,
+            )),
+        )
         .route("/v1/completions", post(handlers::completions))
         .route("/v1/embeddings", post(handlers::embeddings))
         // ── Providers ────────────────────────────────────────────

@@ -943,6 +943,7 @@ pub async fn post_turn(
             let assistant_msg = ChatMessage {
                 role: "assistant".into(),
                 content: resp.content.clone(),
+                images: Vec::new(),
                 tool_calls: if resp.tool_calls.is_empty() {
                     None
                 } else {

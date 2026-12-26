@@ -262,12 +262,14 @@ pub async fn extract_for_run(
                     crate::providers::ChatMessage {
                         role: "system".into(),
                         content: EXTRACTION_RUBRIC.into(),
+                        images: Vec::new(),
                         tool_calls: None,
                         tool_call_id: None,
                     },
                     crate::providers::ChatMessage {
                         role: "user".into(),
                         content: transcript,
+                        images: Vec::new(),
                         tool_calls: None,
                         tool_call_id: None,
                     },

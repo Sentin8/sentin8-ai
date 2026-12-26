@@ -47,6 +47,7 @@ fn registration_declares_expected_admin_scopes() {
     let expected: &[&str] = &[
         "sentin8:ai:completion:write",
         "sentin8:ai:chat:write",
+        "sentin8:ai:vision:write",
         "sentin8:ai:embedding:write",
         "sentin8:ai:retrieval:read",
         "sentin8:ai:prompt:read",
@@ -65,7 +66,7 @@ fn registration_declares_expected_admin_scopes() {
 fn crate_registration_admin_scopes_str() -> String {
     // Concatenation of the AdminScope tuples declared in registration.rs -
     // kept in sync by this test failing on drift.
-    "sentin8:ai:completion:write sentin8:ai:chat:write sentin8:ai:embedding:write sentin8:ai:retrieval:read sentin8:ai:prompt:read sentin8:ai:prompt:write sentin8:ai:policy:read sentin8:ai:policy:write".to_string()
+    "sentin8:ai:completion:write sentin8:ai:chat:write sentin8:ai:vision:write sentin8:ai:embedding:write sentin8:ai:retrieval:read sentin8:ai:prompt:read sentin8:ai:prompt:write sentin8:ai:policy:read sentin8:ai:policy:write".to_string()
 }
 
 // ── Policy engine (fail-closed, ) ─
@@ -330,6 +331,7 @@ async fn router_retries_transient_failure() {
         credential: sentin8_ai_server::providers::ProviderCredential::Bearer("k".into()),
         model: String::new(),
         region: None,
+        vision_models: Vec::new(),
     };
     let router = sentin8_ai_server::providers::ProviderRouter {
         timeout: std::time::Duration::from_secs(5),
@@ -390,6 +392,7 @@ async fn router_falls_back_to_secondary_route() {
         credential: sentin8_ai_server::providers::ProviderCredential::Bearer("k".into()),
         model: String::new(),
         region: None,
+        vision_models: Vec::new(),
     };
     let fallback = sentin8_ai_server::providers::Route {
         provider: std::sync::Arc::new(FlakyProvider {
@@ -399,6 +402,7 @@ async fn router_falls_back_to_secondary_route() {
         credential: sentin8_ai_server::providers::ProviderCredential::Bearer("k".into()),
         model: String::new(),
         region: None,
+        vision_models: Vec::new(),
     };
     let router = sentin8_ai_server::providers::ProviderRouter {
         timeout: std::time::Duration::from_secs(5),

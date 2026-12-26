@@ -491,6 +491,7 @@ pub fn item_to_chat(
             Ok(vec![crate::providers::ChatMessage {
                 role: "assistant".into(),
                 content: String::new(),
+                images: Vec::new(),
                 tool_calls: Some(vec![crate::providers::ToolCall {
                     id: call_id,
                     name: name.to_string(),
@@ -543,7 +544,8 @@ fn content_text(content: &serde_json::Value) -> Result<String, (StatusCode, Stri
                     ),
                     "input_image" => {
                         return Err(unprocessable(
-                            "image input is not supported - use /v1/chat with a vision route",
+                            "image input is not supported on this surface - send the image as a \
+                             user-message part on POST /v1/chat to a vision-capable model",
                         ))
                     }
                     "input_file" => {

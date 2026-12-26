@@ -122,6 +122,7 @@ pub async fn build_route(
     base_url: &str,
     credential_ref: &str,
     region: Option<&str>,
+    models: &serde_json::Value,
 ) -> Option<Route> {
     use std::sync::Arc;
     let credential = crate::config::credential_for(credential_ref).await;
@@ -165,7 +166,24 @@ pub async fn build_route(
         credential,
         model: String::new(),
         region: region.map(str::to_string),
+        vision_models: crate::vision::vision_models(models),
     })
+}
+
+/// One image content part on a chat message (ai DESIGN.md §4.15).
+///
+/// `data_base64` is the exact base64 text the caller supplied - the wire
+/// is `data:{media_type};base64,{data_base64}` for OpenAI-family providers
+/// and a `source.base64` block for Anthropic. Bytes are never persisted,
+/// cached, traced or logged; the field is skipped on serialisation so a
+/// debug/replay log cannot carry them by accident.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
+pub struct ImagePart {
+    /// `image/jpeg` | `image/png` | `image/webp`.
+    pub media_type: String,
+    /// Base64-encoded image bytes.
+    #[serde(skip_serializing)]
+    pub data_base64: String,
 }
 
 /// A single chat message in the normalized envelope.
@@ -179,6 +197,9 @@ pub struct ChatMessage {
     /// Text content. Empty on an assistant turn that only calls tools.
     #[serde(default)]
     pub content: String,
+    /// Image content parts (user messages only, vision-capable routes only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImagePart>,
     /// Tool calls an assistant message requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
@@ -193,6 +214,7 @@ impl ChatMessage {
         Self {
             role: role.into(),
             content: content.into(),
+            images: Vec::new(),
             tool_calls: None,
             tool_call_id: None,
         }
@@ -394,12 +416,14 @@ impl<'a> OpenAiChatBody<'a> {
 
 /// OpenAI wire message: `tool_calls` on assistant turns, `tool_call_id` on
 /// tool results. `content` is null on an assistant turn that only calls
-/// tools.
+/// tools, a plain string for text-only turns, and the multimodal part array
+/// (`text` + `image_url` parts) when the message carries images (ai
+/// DESIGN.md §4.15).
 #[derive(Debug, Serialize)]
 struct OpenAiWireMessage {
     role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    content: Option<String>,
+    content: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_calls: Option<Vec<OpenAiWireToolCall>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -408,13 +432,34 @@ struct OpenAiWireMessage {
 
 impl From<&ChatMessage> for OpenAiWireMessage {
     fn from(m: &ChatMessage) -> Self {
+        let content = if m.content.is_empty() && m.tool_calls.is_some() && m.images.is_empty() {
+            None
+        } else if m.images.is_empty() {
+            Some(serde_json::Value::String(m.content.clone()))
+        } else {
+            // The OpenAI-family multimodal content array: the text part
+            // first (the instruction), then one image_url part per image.
+            let mut parts: Vec<serde_json::Value> = Vec::with_capacity(m.images.len() + 1);
+            if !m.content.is_empty() {
+                parts.push(serde_json::json!({ "type": "text", "text": m.content }));
+            }
+            for img in &m.images {
+                parts.push(serde_json::json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!(
+                            "data:{};base64,{}",
+                            img.media_type.trim(),
+                            img.data_base64.trim()
+                        )
+                    }
+                }));
+            }
+            Some(serde_json::Value::Array(parts))
+        };
         Self {
             role: m.role.clone(),
-            content: if m.content.is_empty() && m.tool_calls.is_some() {
-                None
-            } else {
-                Some(m.content.clone())
-            },
+            content,
             tool_calls: m.tool_calls.as_ref().map(|calls| {
                 calls
                     .iter()
@@ -794,7 +839,7 @@ async fn openai_stream(
     #[derive(Debug, serde::Serialize)]
     struct OpenAiStreamBody {
         model: String,
-        messages: Vec<ChatMessage>,
+        messages: Vec<OpenAiWireMessage>,
         #[serde(skip_serializing_if = "Option::is_none")]
         temperature: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -808,7 +853,7 @@ async fn openai_stream(
     }
     let body = OpenAiStreamBody {
         model: req.model.clone(),
-        messages: req.messages.clone(),
+        messages: req.messages.iter().map(OpenAiWireMessage::from).collect(),
         temperature: req.temperature,
         max_tokens: req.max_tokens,
         stream: true,
@@ -1056,6 +1101,28 @@ fn anthropic_messages(messages: &[ChatMessage]) -> (Option<String>, Vec<Anthropi
                 }
                 out.push(AnthropicMessage {
                     role: "assistant".into(),
+                    content: serde_json::Value::Array(blocks),
+                });
+            }
+            _ if !m.images.is_empty() => {
+                // Multimodal user turn (ai DESIGN.md §4.15): Anthropic
+                // takes image blocks before the text block.
+                let mut blocks: Vec<serde_json::Value> = Vec::with_capacity(m.images.len() + 1);
+                for img in &m.images {
+                    blocks.push(serde_json::json!({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": img.media_type.trim(),
+                            "data": img.data_base64.trim(),
+                        }
+                    }));
+                }
+                if !m.content.is_empty() {
+                    blocks.push(serde_json::json!({"type": "text", "text": m.content}));
+                }
+                out.push(AnthropicMessage {
+                    role: m.role.clone(),
                     content: serde_json::Value::Array(blocks),
                 });
             }
@@ -1390,6 +1457,10 @@ pub struct Route {
     /// §4.9). `None` means the provider row is unclassified; a residency
     /// constraint refuses it rather than assuming compliance.
     pub region: Option<String>,
+    /// Wire model names this provider row's `models` catalog declares
+    /// vision-capable (ai DESIGN.md §4.15). Tenant data: an empty list
+    /// means an image request is refused for this route.
+    pub vision_models: Vec<String>,
 }
 
 impl Clone for Route {
@@ -1400,6 +1471,7 @@ impl Clone for Route {
             credential: self.credential.clone(),
             model: self.model.clone(),
             region: self.region.clone(),
+            vision_models: self.vision_models.clone(),
         }
     }
 }
@@ -1582,6 +1654,81 @@ mod tests {
         );
         assert_eq!(resp.vectors[1].len(), 2);
         server.await.unwrap();
+    }
+
+    #[test]
+    fn openai_wire_message_keeps_text_only_turns_as_a_string() {
+        let m = ChatMessage {
+            role: "user".into(),
+            content: "hello".into(),
+            ..Default::default()
+        };
+        let wire = OpenAiWireMessage::from(&m);
+        assert_eq!(
+            wire.content,
+            Some(serde_json::Value::String("hello".into())),
+            "a text-only turn must keep the plain-string wire shape providers expect"
+        );
+    }
+
+    #[test]
+    fn openai_wire_message_emits_image_url_parts_for_images() {
+        let m = ChatMessage {
+            role: "user".into(),
+            content: "read this id card".into(),
+            images: vec![ImagePart {
+                media_type: "image/png".into(),
+                data_base64: "aGVsbG8=".into(),
+            }],
+            ..Default::default()
+        };
+        let wire = OpenAiWireMessage::from(&m);
+        let parts = wire
+            .content
+            .and_then(|c| c.as_array().cloned())
+            .expect("multimodal content array");
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[0]["text"], "read this id card");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(
+            parts[1]["image_url"]["url"],
+            "data:image/png;base64,aGVsbG8="
+        );
+    }
+
+    #[test]
+    fn anthropic_messages_emit_image_blocks_before_the_text_block() {
+        let msgs = vec![ChatMessage {
+            role: "user".into(),
+            content: "what is on this card".into(),
+            images: vec![ImagePart {
+                media_type: "image/jpeg".into(),
+                data_base64: "aGVsbG8=".into(),
+            }],
+            ..Default::default()
+        }];
+        let (system, out) = anthropic_messages(&msgs);
+        assert!(system.is_none());
+        assert_eq!(out.len(), 1);
+        let blocks = out[0].content.as_array().expect("block array");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "image");
+        assert_eq!(blocks[0]["source"]["type"], "base64");
+        assert_eq!(blocks[0]["source"]["media_type"], "image/jpeg");
+        assert_eq!(blocks[0]["source"]["data"], "aGVsbG8=");
+        assert_eq!(blocks[1]["type"], "text");
+        assert_eq!(blocks[1]["text"], "what is on this card");
+    }
+
+    #[test]
+    fn image_part_does_not_serialize_bytes() {
+        let part = ImagePart {
+            media_type: "image/png".into(),
+            data_base64: "secret-image-bytes".into(),
+        };
+        let s = serde_json::to_string(&part).unwrap();
+        assert!(!s.contains("secret-image-bytes"));
+        assert!(s.contains("image/png"));
     }
 
     #[test]

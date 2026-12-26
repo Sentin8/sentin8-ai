@@ -1430,6 +1430,222 @@
         ]
       }
     },
+    "/v1/conversations/{id}/items": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "`GET /v1/conversations/{id}/items` - list the transcript as items.",
+        "operationId": "ai.responses.conversation_items",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target_env_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemListResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this environment"
+          }
+        },
+        "security": [
+          {
+            "sentin8:ai:conversation:read": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "`POST /v1/conversations/{id}/items` - append items to the transcript.",
+        "operationId": "ai.responses.conversation_items.create",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target_env_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateItemsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The appended items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemListResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this environment"
+          },
+          "422": {
+            "description": "Unsupported item"
+          }
+        },
+        "security": [
+          {
+            "sentin8:ai:conversation:write": []
+          }
+        ]
+      }
+    },
+    "/v1/conversations/{id}/items/{item_id}": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "`GET /v1/conversations/{id}/items/{item_id}` - one transcript item.",
+        "operationId": "ai.responses.conversation_item_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target_env_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item"
+          },
+          "404": {
+            "description": "Not found in this environment"
+          }
+        },
+        "security": [
+          {
+            "sentin8:ai:conversation:read": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "`DELETE /v1/conversations/{id}/items/{item_id}` - delete one item.",
+        "operationId": "ai.responses.conversation_item_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target_env_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deletion confirmation"
+          },
+          "404": {
+            "description": "Not found in this environment"
+          }
+        },
+        "security": [
+          {
+            "sentin8:ai:conversation:write": []
+          }
+        ]
+      }
+    },
     "/v1/conversations/{id}/messages": {
       "get": {
         "tags": [
@@ -2380,6 +2596,147 @@
         ]
       }
     },
+    "/v1/responses": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "`POST /v1/responses` - create a model response.",
+        "description": "Buffered by default: one provider call, one `response` object. With\n`stream: true` the same turn is delivered as the Responses lifecycle\nevents (`response.created` .. `response.completed`) over SSE - both\nbranches share [`prepare_turn`] and [`persist_turn`], so a streamed turn\nleaves exactly the state a buffered one does. State is written only when\n`store` is true (the default), and the turn is appended to the named\nconversation in the same transaction.",
+        "operationId": "ai.responses.create",
+        "parameters": [
+          {
+            "name": "target_env_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResponsesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The response object (buffered), or the SSE lifecycle stream when stream=true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request"
+          },
+          "404": {
+            "description": "previous_response_id / conversation not in this env"
+          },
+          "422": {
+            "description": "Provider or item-shape failure"
+          }
+        },
+        "security": [
+          {
+            "sentin8:ai:responses:write": []
+          }
+        ]
+      }
+    },
+    "/v1/responses/{id}": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "`GET /v1/responses/{id}` - retrieve a stored response.",
+        "operationId": "ai.responses.get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target_env_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The response object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseObject"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this environment"
+          }
+        },
+        "security": [
+          {
+            "sentin8:ai:responses:read": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "`DELETE /v1/responses/{id}` - delete a stored response.",
+        "operationId": "ai.responses.delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target_env_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deletion confirmation"
+          },
+          "404": {
+            "description": "Not found in this environment"
+          }
+        },
+        "security": [
+          {
+            "sentin8:ai:responses:write": []
+          }
+        ]
+      }
+    },
     "/v1/retrieval": {
       "post": {
         "tags": [
@@ -2944,6 +3301,13 @@
             "type": "string",
             "description": "Text content. Empty on an assistant turn that only calls tools."
           },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImagePart"
+            },
+            "description": "Image content parts (user messages only, vision-capable routes only)."
+          },
           "role": {
             "type": "string",
             "description": "`system` | `user` | `assistant` | `tool`."
@@ -2964,6 +3328,41 @@
               "$ref": "#/components/schemas/ToolCall"
             },
             "description": "Tool calls an assistant message requested."
+          }
+        }
+      },
+      "ConversationObject": {
+        "type": "object",
+        "description": "A conversation object.",
+        "required": [
+          "id",
+          "object",
+          "created_at",
+          "metadata"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Creation time (Unix seconds)."
+          },
+          "id": {
+            "type": "string",
+            "description": "`conv_...`."
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Caller metadata.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "object": {
+            "type": "string",
+            "description": "Always `conversation`."
           }
         }
       },
@@ -3017,18 +3416,75 @@
           }
         }
       },
+      "ConversationRef": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "`\"conv_...\"`."
+          },
+          {
+            "type": "object",
+            "description": "`{\"id\": \"conv_...\"}`.",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The conversation id."
+              }
+            }
+          }
+        ],
+        "description": "A reference to a conversation: the bare id or the `{id}` object form."
+      },
       "CreateConversationRequest": {
         "type": "object",
-        "required": [
-          "agent_name"
-        ],
         "properties": {
           "agent_name": {
-            "type": "string",
-            "description": "Agent name to bind. Required - a conversation without an agent has no\nprompt, no tools, and no policy."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent name to bind. Optional: an agent-bound conversation runs turns\nthrough the agent loop, while an agent-less one is a bare transcript\ndriven by the Responses API (`POST /v1/responses`)."
+          },
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {},
+            "description": "Initial items (Responses-compatible: up to 20)."
+          },
+          "metadata": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Caller metadata (Responses-compatible).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "CreateItemsBody": {
+        "type": "object",
+        "description": "`POST /v1/conversations/{id}/items` request.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {},
+            "description": "The items to append (at most 20)."
           }
         }
       },
@@ -3233,6 +3689,19 @@
           }
         }
       },
+      "ImagePart": {
+        "type": "object",
+        "description": "One image content part on a chat message (ai DESIGN.md §4.15).\n\n`data_base64` is the exact base64 text the caller supplied - the wire\nis `data:{media_type};base64,{data_base64}` for OpenAI-family providers\nand a `source.base64` block for Anthropic. Bytes are never persisted,\ncached, traced or logged; the field is skipped on serialisation so a\ndebug/replay log cannot carry them by accident.",
+        "required": [
+          "media_type"
+        ],
+        "properties": {
+          "media_type": {
+            "type": "string",
+            "description": "`image/jpeg` | `image/png` | `image/webp`."
+          }
+        }
+      },
       "InferenceRequest": {
         "type": "object",
         "properties": {
@@ -3350,6 +3819,94 @@
           }
         }
       },
+      "InputTokensDetails": {
+        "type": "object",
+        "description": "The input breakdown.",
+        "required": [
+          "cached_tokens",
+          "cache_write_tokens"
+        ],
+        "properties": {
+          "cache_write_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens written to a prompt cache.",
+            "minimum": 0
+          },
+          "cached_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokens served from a prompt cache.",
+            "minimum": 0
+          }
+        }
+      },
+      "ItemListQuery": {
+        "type": "object",
+        "description": "Query for the item list surface.",
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Page size (default 20, max 100).",
+            "minimum": 0
+          },
+          "order": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`asc` (default) or `desc`."
+          },
+          "target_env_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The environment (RLS context)."
+          }
+        }
+      },
+      "ItemListResponse": {
+        "type": "object",
+        "description": "A page of items.",
+        "required": [
+          "object",
+          "data",
+          "has_more"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {},
+            "description": "The items in conversation order."
+          },
+          "first_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first id on the page."
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "Whether more items follow."
+          },
+          "last_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last id on the page."
+          },
+          "object": {
+            "type": "string",
+            "description": "Always `list`."
+          }
+        }
+      },
       "MessageRecord": {
         "type": "object",
         "required": [
@@ -3393,6 +3950,21 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "OutputTokensDetails": {
+        "type": "object",
+        "description": "The output breakdown.",
+        "required": [
+          "reasoning_tokens"
+        ],
+        "properties": {
+          "reasoning_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reasoning tokens.",
+            "minimum": 0
           }
         }
       },
@@ -3795,6 +4367,13 @@
           "provider": {
             "type": "string"
           },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The region this endpoint physically serves (ai DESIGN.md §4.9), or\n`None` when the provider has not been classified."
+          },
           "status": {
             "type": "string"
           }
@@ -3891,7 +4470,8 @@
             "format": "int32"
           },
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "Accepted but unused: the registry row is keyed by the PATH model."
           }
         }
       },
@@ -3993,6 +4573,378 @@
           "status": {
             "type": "string",
             "description": "Always `upserted`."
+          }
+        }
+      },
+      "ResponseObject": {
+        "type": "object",
+        "description": "The response object returned by create/get.",
+        "required": [
+          "id",
+          "object",
+          "created_at",
+          "status",
+          "model",
+          "output",
+          "output_text",
+          "tool_choice",
+          "tools",
+          "parallel_tool_calls",
+          "store",
+          "metadata"
+        ],
+        "properties": {
+          "completed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Completion time (Unix seconds)."
+          },
+          "conversation": {
+            "description": "The conversation this turn belongs to."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Creation time (Unix seconds)."
+          },
+          "error": {
+            "description": "The error, when the generation failed."
+          },
+          "id": {
+            "type": "string",
+            "description": "`resp_...`."
+          },
+          "incomplete_details": {
+            "description": "Why the response is incomplete."
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The instructions echoed back."
+          },
+          "max_output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The output cap echoed back.",
+            "minimum": 0
+          },
+          "metadata": {
+            "type": "object",
+            "description": "The caller's metadata.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "model": {
+            "type": "string",
+            "description": "The model that generated it."
+          },
+          "object": {
+            "type": "string",
+            "description": "Always `response`."
+          },
+          "output": {
+            "type": "array",
+            "items": {},
+            "description": "The ordered output items."
+          },
+          "output_text": {
+            "type": "string",
+            "description": "The aggregated assistant text."
+          },
+          "parallel_tool_calls": {
+            "type": "boolean",
+            "description": "Whether parallel tool calls were requested."
+          },
+          "previous_response_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The continued-from response."
+          },
+          "status": {
+            "type": "string",
+            "description": "`completed` | `incomplete` | `failed` | `in_progress`."
+          },
+          "store": {
+            "type": "boolean",
+            "description": "Whether the response was persisted."
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The temperature echoed back."
+          },
+          "tool_choice": {
+            "description": "The resolved tool choice."
+          },
+          "tools": {
+            "type": "array",
+            "items": {},
+            "description": "The declared tools as accepted."
+          },
+          "top_p": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The nucleus mass echoed back."
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResponsesUsage",
+                "description": "Token accounting."
+              }
+            ]
+          }
+        }
+      },
+      "ResponsesInput": {
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "`\"hello\"`."
+          },
+          {
+            "type": "array",
+            "items": {},
+            "description": "A list of input items."
+          }
+        ],
+        "description": "The request `input`: a plain string or a list of items."
+      },
+      "ResponsesRequest": {
+        "type": "object",
+        "description": "`POST /v1/responses` request.",
+        "properties": {
+          "conversation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConversationRef",
+                "description": "Attach to a conversation (its items are prepended; this turn is\nappended afterwards)."
+              }
+            ]
+          },
+          "input": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResponsesInput",
+                "description": "The input."
+              }
+            ]
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A system/developer instruction. Replaces the previous turn's\ninstructions when continuing."
+          },
+          "max_output_tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Output token cap.",
+            "minimum": 0
+          },
+          "metadata": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Free-form metadata (16 pairs, 64/512 char bounds).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The served model (empty = the configured default route)."
+          },
+          "parallel_tool_calls": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Accepted for wire compatibility."
+          },
+          "previous_response_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Continue from an earlier response (its context is replayed)."
+          },
+          "store": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Persist the response (default true)."
+          },
+          "stream": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Stream lifecycle events over SSE."
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Sampling temperature."
+          },
+          "text": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TextConfig",
+                "description": "The output format configuration."
+              }
+            ]
+          },
+          "tool_choice": {
+            "description": "`auto` | `none` | `required` | `{\"type\":\"function\",\"name\":\"x\"}`."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ResponsesTool"
+            },
+            "description": "The declared tools."
+          },
+          "top_p": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Nucleus sampling mass."
+          },
+          "truncation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`auto` | `disabled`."
+          }
+        }
+      },
+      "ResponsesTool": {
+        "type": "object",
+        "description": "A declared tool on the Responses surface (flat `function` shape).",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The description shown to the model."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The function name."
+          },
+          "parameters": {
+            "description": "The JSON-Schema parameters object."
+          },
+          "strict": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Strict schema adherence flag (accepted and echoed)."
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`function` - the only kind this surface executes."
+          }
+        }
+      },
+      "ResponsesUsage": {
+        "type": "object",
+        "description": "Token accounting on the Responses surface.",
+        "required": [
+          "input_tokens",
+          "input_tokens_details",
+          "output_tokens",
+          "output_tokens_details",
+          "total_tokens"
+        ],
+        "properties": {
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Prompt tokens.",
+            "minimum": 0
+          },
+          "input_tokens_details": {
+            "$ref": "#/components/schemas/InputTokensDetails",
+            "description": "Input breakdown."
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Completion tokens.",
+            "minimum": 0
+          },
+          "output_tokens_details": {
+            "$ref": "#/components/schemas/OutputTokensDetails",
+            "description": "Output breakdown."
+          },
+          "total_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sum of the two.",
+            "minimum": 0
           }
         }
       },
@@ -4119,9 +5071,14 @@
           "input_tokens",
           "output_tokens",
           "context_plan",
-          "created_at"
+          "created_at",
+          "a2a"
         ],
         "properties": {
+          "a2a": {
+            "$ref": "#/components/schemas/TaskView",
+            "description": "The A2A projection of this run (ai DESIGN.md §4.13): state, whether a\npeer must act, and whether the task is terminal. Generated from\n`stop_reason` by `a2a::task_state_for`, so an external peer and an\ninternal reader cannot disagree about the state of the same run."
+          },
           "context_plan": {},
           "conversation_id": {
             "type": "string",
@@ -4266,6 +5223,45 @@
           }
         }
       },
+      "TaskView": {
+        "type": "object",
+        "description": "A task projection for an external peer.\n\nAn A2A task is an `ai.runs` row: there is no second task store, because a\nparallel table would give the platform two owners of one lifecycle. This\ntype is the read projection over that row.",
+        "required": [
+          "id",
+          "context_id",
+          "state",
+          "interrupted",
+          "terminal",
+          "iterations"
+        ],
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "description": "The conversation id (the A2A context id)."
+          },
+          "id": {
+            "type": "string",
+            "description": "The run id (the A2A task id)."
+          },
+          "interrupted": {
+            "type": "boolean",
+            "description": "Whether the peer must act (approve, authenticate) to continue."
+          },
+          "iterations": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Iterations the loop performed."
+          },
+          "state": {
+            "type": "string",
+            "description": "Current state, derived from the run's `stop_reason`."
+          },
+          "terminal": {
+            "type": "boolean",
+            "description": "Whether the task will produce no further updates."
+          }
+        }
+      },
       "TestPolicySetBody": {
         "type": "object",
         "description": "`POST /v1/admin/policy-sets/{name}/test` body.",
@@ -4307,6 +5303,36 @@
           },
           "token_tp": {
             "type": "string"
+          }
+        }
+      },
+      "TextConfig": {
+        "type": "object",
+        "description": "The `text` configuration (output format).",
+        "properties": {
+          "format": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TextFormat",
+                "description": "The format block."
+              }
+            ]
+          }
+        }
+      },
+      "TextFormat": {
+        "type": "object",
+        "description": "The output format discriminator.",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "`text` or `json_object`."
           }
         }
       },
@@ -4621,7 +5647,7 @@
           },
           "feature": {
             "type": "string",
-            "description": "'*' = env-wide budget."
+            "description": "'*' = env-wide budget.\n\nAccepted but unused: the budget is keyed by the PATH feature so the\nbody cannot disagree with where the row is written."
           },
           "monthly_token_cap": {
             "type": "integer",
@@ -4660,6 +5686,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "allowed_regions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Regions this agent's prompts may be routed to (ai DESIGN.md §4.9).\nEmpty = unconstrained. A non-empty list refuses any provider whose\nregion is absent or outside it."
           },
           "allowed_tool_classes": {
             "type": "array",
@@ -4761,7 +5794,14 @@
           "models": {},
           "provider": {
             "type": "string",
-            "description": "'openai' | 'anthropic' | 'ollama' (v1 set -)."
+            "description": "'openai' | 'anthropic' | 'ollama' (v1 set -).\n\nAccepted but unused: the provider identity is the PATH segment, and\nhonouring a body value that disagreed with the path would let a caller\nwrite one row and name another."
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The region this endpoint physically serves (ai DESIGN.md §4.9).\n`None` leaves the provider unclassified, which a residency-constrained\npolicy will refuse - omission is not a licence."
           }
         }
       },

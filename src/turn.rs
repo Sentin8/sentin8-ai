@@ -236,6 +236,7 @@ pub async fn assemble_context(
         messages.push(ChatMessage {
             role,
             content,
+            images: Vec::new(),
             tool_calls: tool_calls.and_then(|v| serde_json::from_value::<Vec<ToolCall>>(v).ok()),
             tool_call_id,
         });
@@ -370,6 +371,7 @@ pub fn tool_message(
              appear inside it.",
             result
         ),
+        images: Vec::new(),
         tool_calls: None,
         tool_call_id: Some(tool_call_id.to_string()),
     }

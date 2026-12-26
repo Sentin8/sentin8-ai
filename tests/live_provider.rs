@@ -47,6 +47,7 @@ fn tiny_request(model: &str) -> CompletionRequest {
         messages: vec![ChatMessage {
             role: "user".into(),
             content: "Reply with exactly the two characters: OK".into(),
+            images: Vec::new(),
             tool_calls: None,
             tool_call_id: None,
         }],

@@ -33,6 +33,19 @@ pub enum AiError {
     Decode(String),
 }
 
+/// One image content part on a chat message (ai DESIGN.md §4.15).
+///
+/// `data_base64` is the base64 image bytes; the server accepts
+/// `image/jpeg`, `image/png` and `image/webp` on a user message only.
+/// Bytes are never persisted, cached, traced or logged by the server.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ImagePart {
+    /// `image/jpeg` | `image/png` | `image/webp`.
+    pub media_type: String,
+    /// Base64-encoded image bytes.
+    pub data_base64: String,
+}
+
 /// A chat message in the normalized envelope.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatMessage {
@@ -40,6 +53,20 @@ pub struct ChatMessage {
     pub role: String,
     /// Message content.
     pub content: String,
+    /// Image content parts (user messages only, vision-capable models only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImagePart>,
+}
+
+impl ChatMessage {
+    /// A text-only message - the common case.
+    pub fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            content: content.into(),
+            images: Vec::new(),
+        }
+    }
 }
 
 /// Request body for `POST /v1/chat` / `POST /v1/completions`.
@@ -284,6 +311,30 @@ impl AiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_message_roundtrips_with_image_parts() {
+        let msg = ChatMessage {
+            role: "user".into(),
+            content: "read this id card".into(),
+            images: vec![ImagePart {
+                media_type: "image/jpeg".into(),
+                data_base64: "aGVsbG8=".into(),
+            }],
+        };
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["images"][0]["media_type"], "image/jpeg");
+        assert_eq!(json["images"][0]["data_base64"], "aGVsbG8=");
+        let back: ChatMessage = serde_json::from_value(json).unwrap();
+        assert_eq!(back, msg);
+
+        let plain = ChatMessage::text("user", "hi");
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(
+            json.get("images").is_none(),
+            "a text-only message must not carry an empty images key on the wire"
+        );
+    }
 
     #[test]
     fn request_shapes_roundtrip() {

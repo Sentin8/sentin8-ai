@@ -155,7 +155,7 @@ impl ProviderRouteCache {
             .await
             .ok()?;
         let row = sqlx::query(
-            "SELECT base_url, credential_ref, region FROM ai.providers \
+            "SELECT base_url, credential_ref, region, models FROM ai.providers \
               WHERE env_id = $1 AND provider = $2 AND status = 'active'",
         )
         .bind(env_id)
@@ -169,9 +169,16 @@ impl ProviderRouteCache {
         let base_url: String = row.get("base_url");
         let credential_ref: String = row.get("credential_ref");
         let region: Option<String> = row.get("region");
-        crate::providers::build_route(provider, &base_url, &credential_ref, region.as_deref())
-            .await
-            .map(Arc::new)
+        let models: serde_json::Value = row.get("models");
+        crate::providers::build_route(
+            provider,
+            &base_url,
+            &credential_ref,
+            region.as_deref(),
+            &models,
+        )
+        .await
+        .map(Arc::new)
     }
 }
 

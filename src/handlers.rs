@@ -861,6 +861,23 @@ async fn run_inference(
     )
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let has_images = crate::vision::has_images(&body.messages);
+    // Vision input validation (ai DESIGN.md §4.15): a malformed, oversized
+    // or misplaced image part is refused before any provider spend.
+    crate::vision::validate_images(&body.messages)
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    // Image-bearing requests are additionally gated on the vision action:
+    // a caller holding only chat:write cannot send images to a provider.
+    // Shield evaluates both actions; neither is a manual scope check.
+    if has_images {
+        crate::policy::require_policy(
+            &state.policy,
+            &a,
+            &headers,
+            sentin8::shield::EvalTarget::new("sentin8:ai:vision:write"),
+        )
+        .await?;
+    }
 
     // Safety filter chain : baseline injection rule + env rules.
     // Input moderation BEFORE the provider call; a block is 422 and never
@@ -952,6 +969,26 @@ async fn run_inference(
         .or_else(|| prompt.as_ref().and_then(|p| p.temperature));
     let (primary_route, fallback_route) =
         route_for_env(&state, env_id, &model_primary, model_fallback.as_deref()).await?;
+    // Vision capability is tenant data (ai DESIGN.md §4.15): the model's
+    // provider row must declare the wire model vision-capable before any
+    // image reaches it. An undeclared model is a 422 naming the model, never
+    // a silent text-only call that drops the image.
+    if has_images {
+        let wire_model = model_primary
+            .split_once('/')
+            .map(|(_, m)| m.to_string())
+            .unwrap_or(model_primary.clone());
+        if !primary_route.vision_models.iter().any(|m| m == &wire_model) {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "model '{wire_model}' is not declared vision-capable for this environment - \
+                     add {{\"name\": \"{wire_model}\", \"vision\": true}} to the provider's \
+                     models catalog (ai.providers.models) or pick a vision model"
+                ),
+            ));
+        }
+    }
 
     // Cost gate : budget check BEFORE the provider call. Reject-mode
     // breach → 429; degrade/queue → response flag on the trace feature.
@@ -961,10 +998,16 @@ async fn run_inference(
     // covers EVERYTHING that determines the response: env, model, messages,
     // sampling params (temperature/max_tokens), and the tool set - a
     // near-hit would return a response generated under different params.
-    // The messages payload is hashed (sha256) so the key stays bounded for
-    // long conversations.
+    // An image request hashes its image bytes into the key (ai DESIGN.md
+    // §4.15) so two captures with the same prompt never share an answer,
+    // while the audit hash stays text-only.
+    let text_messages = if has_images {
+        crate::vision::text_only(&messages)
+    } else {
+        messages.clone()
+    };
     let cache_payload = serde_json::json!({
-        "messages": messages,
+        "messages": text_messages,
         "temperature": temperature,
         "max_tokens": body.max_tokens,
         "tools": prompt.as_ref().map(|p| p.tools.clone()),
@@ -977,7 +1020,14 @@ async fn run_inference(
             .as_bytes(),
     );
     let prompt_hash = format!("{:x}", hasher.finalize());
-    let cache_key = format!("ai:cache:{env_id}:{model_primary}:{prompt_hash}");
+    let cache_key = if has_images {
+        format!(
+            "ai:cache:{env_id}:{model_primary}:{prompt_hash}:{}",
+            crate::vision::fingerprint(&messages)
+        )
+    } else {
+        format!("ai:cache:{env_id}:{model_primary}:{prompt_hash}")
+    };
     let cache_hit = cache_get(&state, &cache_key).await;
     let was_cache_hit = cache_hit.is_some();
     let response = if let Some(cached) = cache_hit {
@@ -2038,9 +2088,41 @@ pub async fn chat_stream(
     )
     .await?;
     let env_id = resolve_env_id(&a, q.target_env_id.as_deref())?;
+    let has_images = crate::vision::has_images(&body.messages);
+    // Vision input validation (ai DESIGN.md §4.15): a malformed, oversized
+    // or misplaced image part is refused before any provider spend.
+    crate::vision::validate_images(&body.messages)
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    // Image-bearing requests are additionally gated on the vision action.
+    if has_images {
+        crate::policy::require_policy(
+            &state.policy,
+            &a,
+            &headers,
+            sentin8::shield::EvalTarget::new("sentin8:ai:vision:write"),
+        )
+        .await?;
+    }
     let (primary_route, fallback_route) = route_for_env(&state, env_id, &body.model, None).await?;
     if body.messages.is_empty() {
         return Err(err_bad("messages must not be empty"));
+    }
+    if has_images {
+        let wire_model = body
+            .model
+            .split_once('/')
+            .map(|(_, m)| m.to_string())
+            .unwrap_or_else(|| body.model.clone());
+        if !primary_route.vision_models.iter().any(|m| m == &wire_model) {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "model '{wire_model}' is not declared vision-capable for this environment - \
+                     add {{\"name\": \"{wire_model}\", \"vision\": true}} to the provider's \
+                     models catalog (ai.providers.models) or pick a vision model"
+                ),
+            ));
+        }
     }
     // Input moderation on the stream path too ( - env rules resolve
     // inside the tenant tx; the baseline rule is always active).

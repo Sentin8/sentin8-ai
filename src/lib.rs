@@ -33,6 +33,7 @@ pub mod responses_wire;
 pub mod safety;
 pub mod tools;
 pub mod turn;
+pub mod vision;
 
 /// Test-only env fixture helpers (compiled only under `cfg(test)` of the
 /// integration test crate, which imports this module).

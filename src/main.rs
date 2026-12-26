@@ -64,6 +64,8 @@ mod server;
 mod tools;
 #[allow(dead_code)]
 mod turn;
+#[allow(dead_code)]
+mod vision;
 
 use utoipa::OpenApi;
 
