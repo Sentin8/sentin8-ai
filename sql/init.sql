@@ -114,46 +114,46 @@ ALTER TABLE ai.traces FORCE ROW LEVEL SECURITY;
 -- business logic; db-design §7.0 binding rule).
 DROP POLICY IF EXISTS ai_prompts_select ON ai.prompts;
 CREATE POLICY ai_prompts_select ON ai.prompts
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_prompts_insert ON ai.prompts;
 CREATE POLICY ai_prompts_insert ON ai.prompts
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_prompts_update ON ai.prompts;
 CREATE POLICY ai_prompts_update ON ai.prompts
-    FOR UPDATE USING (sentin8_current_env_id() = env_id);
+    FOR UPDATE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_prompts_delete ON ai.prompts;
 CREATE POLICY ai_prompts_delete ON ai.prompts
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_providers_select ON ai.providers;
 CREATE POLICY ai_providers_select ON ai.providers
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_providers_insert ON ai.providers;
 CREATE POLICY ai_providers_insert ON ai.providers
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_providers_update ON ai.providers;
 CREATE POLICY ai_providers_update ON ai.providers
-    FOR UPDATE USING (sentin8_current_env_id() = env_id);
+    FOR UPDATE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_providers_delete ON ai.providers;
 CREATE POLICY ai_providers_delete ON ai.providers
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_embeddings_select ON ai.embeddings;
 CREATE POLICY ai_embeddings_select ON ai.embeddings
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_embeddings_insert ON ai.embeddings;
 CREATE POLICY ai_embeddings_insert ON ai.embeddings
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_embeddings_delete ON ai.embeddings;
 CREATE POLICY ai_embeddings_delete ON ai.embeddings
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_traces_select ON ai.traces;
 CREATE POLICY ai_traces_select ON ai.traces
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_traces_insert ON ai.traces;
 CREATE POLICY ai_traces_insert ON ai.traces
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 -- ── Grants ─────────────────────────────────────────────────────────────────
 
@@ -241,49 +241,49 @@ ALTER TABLE ai.evaluations FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS ai_embedding_registry_select ON ai.embedding_registry;
 CREATE POLICY ai_embedding_registry_select ON ai.embedding_registry
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_embedding_registry_insert ON ai.embedding_registry;
 CREATE POLICY ai_embedding_registry_insert ON ai.embedding_registry
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_embedding_registry_delete ON ai.embedding_registry;
 CREATE POLICY ai_embedding_registry_delete ON ai.embedding_registry
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_dlq_select ON ai.dlq;
 CREATE POLICY ai_dlq_select ON ai.dlq
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_dlq_insert ON ai.dlq;
 CREATE POLICY ai_dlq_insert ON ai.dlq
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_dlq_update ON ai.dlq;
 CREATE POLICY ai_dlq_update ON ai.dlq
-    FOR UPDATE USING (sentin8_current_env_id() = env_id);
+    FOR UPDATE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_dlq_delete ON ai.dlq;
 CREATE POLICY ai_dlq_delete ON ai.dlq
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_budgets_select ON ai.budgets;
 CREATE POLICY ai_budgets_select ON ai.budgets
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_budgets_insert ON ai.budgets;
 CREATE POLICY ai_budgets_insert ON ai.budgets
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_budgets_update ON ai.budgets;
 CREATE POLICY ai_budgets_update ON ai.budgets
-    FOR UPDATE USING (sentin8_current_env_id() = env_id);
+    FOR UPDATE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_budgets_delete ON ai.budgets;
 CREATE POLICY ai_budgets_delete ON ai.budgets
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_evaluations_select ON ai.evaluations;
 CREATE POLICY ai_evaluations_select ON ai.evaluations
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_evaluations_insert ON ai.evaluations;
 CREATE POLICY ai_evaluations_insert ON ai.evaluations
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_evaluations_update ON ai.evaluations;
 CREATE POLICY ai_evaluations_update ON ai.evaluations
-    FOR UPDATE USING (sentin8_current_env_id() = env_id);
+    FOR UPDATE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     ai.embedding_registry, ai.dlq, ai.budgets, ai.evaluations
@@ -316,16 +316,16 @@ ALTER TABLE ai.filters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai.filters FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS ai_filters_select ON ai.filters;
 CREATE POLICY ai_filters_select ON ai.filters
-    FOR SELECT USING (sentin8_current_env_id() = env_id);
+    FOR SELECT USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_filters_insert ON ai.filters;
 CREATE POLICY ai_filters_insert ON ai.filters
-    FOR INSERT WITH CHECK (sentin8_current_env_id() = env_id);
+    FOR INSERT WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_filters_update ON ai.filters;
 CREATE POLICY ai_filters_update ON ai.filters
-    FOR UPDATE USING (sentin8_current_env_id() = env_id);
+    FOR UPDATE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_filters_delete ON ai.filters;
 CREATE POLICY ai_filters_delete ON ai.filters
-    FOR DELETE USING (sentin8_current_env_id() = env_id);
+    FOR DELETE USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ai.filters TO sentin8_ai_service;
 

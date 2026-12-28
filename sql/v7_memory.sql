@@ -75,14 +75,16 @@ ALTER TABLE ai.memories FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS ai_memories_holder ON ai.memories;
 CREATE POLICY ai_memories_holder ON ai.memories
     USING (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND (
             sentin8_is_env_admin()
             OR sentin8_current_subject_id() = owner_sub
         )
     )
     WITH CHECK (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND (
             sentin8_is_env_admin()
             OR sentin8_current_subject_id() = owner_sub

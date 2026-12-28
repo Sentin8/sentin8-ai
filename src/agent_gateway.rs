@@ -182,10 +182,12 @@ async fn dispatch_mcp(
         }
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(timeout_ms))
-        .build()
-        .map_err(|e| format!("mcp client build: {e}"))?;
+    // the MCP server URL is tenant-supplied; ride the egress guard.
+    let client = sentin8::middleware::outbound_fetch::apply_egress_guard(
+        reqwest::Client::builder().timeout(std::time::Duration::from_millis(timeout_ms)),
+    )
+    .and_then(|b| b.build().map_err(|e| sentin8::middleware::outbound_fetch::EgressError::Transport(e.to_string())))
+    .map_err(|e| format!("mcp client build: {e}"))?;
     let mut req = client.post(url).json(&serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,

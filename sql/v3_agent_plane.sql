@@ -201,20 +201,20 @@ ALTER TABLE ai.approvals FORCE ROW LEVEL SECURITY;
 -- Tenant-config tables: plain env isolation.
 DROP POLICY IF EXISTS ai_tools_env ON ai.tools;
 CREATE POLICY ai_tools_env ON ai.tools
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_agent_policies_env ON ai.agent_policies;
 CREATE POLICY ai_agent_policies_env ON ai.agent_policies
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_agents_env ON ai.agents;
 CREATE POLICY ai_agents_env ON ai.agents
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 DROP POLICY IF EXISTS ai_agent_tools_env ON ai.agent_tools;
 CREATE POLICY ai_agent_tools_env ON ai.agent_tools
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 -- Conversations are HOLDER-scoped (architecture-principles §4.3c): the row
 -- is visible to its owner, and to env/org admins through the
@@ -222,11 +222,13 @@ CREATE POLICY ai_agent_tools_env ON ai.agent_tools
 DROP POLICY IF EXISTS ai_conversations_scope ON ai.conversations;
 CREATE POLICY ai_conversations_scope ON ai.conversations
     USING (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND (owner_sub = sentin8_current_subject_id() OR sentin8_is_env_admin())
     )
     WITH CHECK (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND (owner_sub = sentin8_current_subject_id() OR sentin8_is_env_admin())
     );
 
@@ -234,7 +236,8 @@ CREATE POLICY ai_conversations_scope ON ai.conversations
 DROP POLICY IF EXISTS ai_messages_scope ON ai.messages;
 CREATE POLICY ai_messages_scope ON ai.messages
     USING (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.conversations c
              WHERE c.id = ai.messages.conversation_id
@@ -242,7 +245,8 @@ CREATE POLICY ai_messages_scope ON ai.messages
         )
     )
     WITH CHECK (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.conversations c
              WHERE c.id = ai.messages.conversation_id
@@ -253,7 +257,8 @@ CREATE POLICY ai_messages_scope ON ai.messages
 DROP POLICY IF EXISTS ai_runs_scope ON ai.runs;
 CREATE POLICY ai_runs_scope ON ai.runs
     USING (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.conversations c
              WHERE c.id = ai.runs.conversation_id
@@ -261,7 +266,8 @@ CREATE POLICY ai_runs_scope ON ai.runs
         )
     )
     WITH CHECK (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.conversations c
              WHERE c.id = ai.runs.conversation_id
@@ -272,7 +278,8 @@ CREATE POLICY ai_runs_scope ON ai.runs
 DROP POLICY IF EXISTS ai_tool_calls_scope ON ai.tool_calls;
 CREATE POLICY ai_tool_calls_scope ON ai.tool_calls
     USING (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.runs r
               JOIN ai.conversations c ON c.id = r.conversation_id
@@ -281,7 +288,8 @@ CREATE POLICY ai_tool_calls_scope ON ai.tool_calls
         )
     )
     WITH CHECK (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.runs r
               JOIN ai.conversations c ON c.id = r.conversation_id
@@ -293,7 +301,8 @@ CREATE POLICY ai_tool_calls_scope ON ai.tool_calls
 DROP POLICY IF EXISTS ai_approvals_scope ON ai.approvals;
 CREATE POLICY ai_approvals_scope ON ai.approvals
     USING (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.conversations c
              WHERE c.id = ai.approvals.conversation_id
@@ -301,7 +310,8 @@ CREATE POLICY ai_approvals_scope ON ai.approvals
         )
     )
     WITH CHECK (
-        sentin8_current_env_id() = env_id
+        sentin8_context_initialized()
+        AND sentin8_current_env_id() = env_id
         AND EXISTS (
             SELECT 1 FROM ai.conversations c
              WHERE c.id = ai.approvals.conversation_id

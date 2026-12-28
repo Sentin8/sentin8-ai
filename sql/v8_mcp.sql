@@ -71,13 +71,13 @@ ALTER TABLE ai.mcp_tools   FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS ai_mcp_servers_all ON ai.mcp_servers;
 CREATE POLICY ai_mcp_servers_all ON ai.mcp_servers
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_mcp_tools_all ON ai.mcp_tools;
 CREATE POLICY ai_mcp_tools_all ON ai.mcp_tools
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ai.mcp_servers TO sentin8_ai_service;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ai.mcp_tools   TO sentin8_ai_service;

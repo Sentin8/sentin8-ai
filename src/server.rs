@@ -260,7 +260,7 @@ fn provider_http_client(
                 &cert.cert_path,
                 &cert.key_path,
             );
-            match sentin8::middleware::mtls::build_mtls_streaming_client(&config) {
+            match sentin8::middleware::mtls::build_mtls_streaming_client_egress_guarded(&config) {
                 Ok(client) => client,
                 Err(e) => {
                     tracing::warn!(
@@ -268,17 +268,25 @@ fn provider_http_client(
                         "AI provider client: mTLS build failed - falling back to a plain client \
                          (the in-fleet runtime edge will refuse until the next boot)"
                     );
-                    reqwest::Client::builder()
-                        .use_rustls_tls()
-                        .build()
-                        .unwrap_or_else(|_| reqwest::Client::new())
+                    // the provider base_url is tenant-supplied; the
+                    // fallback client rides the egress guard.
+                    sentin8::middleware::outbound_fetch::apply_egress_guard(
+                        reqwest::Client::builder().use_rustls_tls(),
+                    )
+                    .and_then(|b| {
+                        b.build().map_err(|e| {
+                            sentin8::middleware::outbound_fetch::EgressError::Transport(e.to_string())
+                        })
+                    })
+                    .unwrap_or_else(|_| reqwest::Client::new())
                 }
             }
         }
-        Err(_) => reqwest::Client::builder()
-            .use_rustls_tls()
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new()),
+        Err(_) => {
+            // tenant-supplied provider base_url - egress guard.
+            sentin8::middleware::outbound_fetch::guarded_client()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        }
     }
 }
 

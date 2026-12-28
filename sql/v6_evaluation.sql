@@ -57,13 +57,13 @@ ALTER TABLE ai.eval_baselines FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS ai_eval_metrics_all ON ai.eval_metrics;
 CREATE POLICY ai_eval_metrics_all ON ai.eval_metrics
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_eval_baselines_all ON ai.eval_baselines;
 CREATE POLICY ai_eval_baselines_all ON ai.eval_baselines
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ai.eval_metrics   TO sentin8_ai_service;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ai.eval_baselines TO sentin8_ai_service;

@@ -71,13 +71,13 @@ ALTER TABLE ai.cost_ledger FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS ai_price_book_all ON ai.price_book;
 CREATE POLICY ai_price_book_all ON ai.price_book
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 DROP POLICY IF EXISTS ai_cost_ledger_all ON ai.cost_ledger;
 CREATE POLICY ai_cost_ledger_all ON ai.cost_ledger
-    USING (sentin8_current_env_id() = env_id)
-    WITH CHECK (sentin8_current_env_id() = env_id);
+    USING (sentin8_context_initialized() AND sentin8_current_env_id() = env_id)
+    WITH CHECK (sentin8_context_initialized() AND sentin8_current_env_id() = env_id);
 
 GRANT SELECT, INSERT, UPDATE ON ai.price_book  TO sentin8_ai_service;
 GRANT SELECT, INSERT, UPDATE ON ai.cost_ledger TO sentin8_ai_service;

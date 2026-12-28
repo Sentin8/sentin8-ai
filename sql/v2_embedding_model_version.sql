@@ -30,7 +30,7 @@ CREATE OR REPLACE FUNCTION ai.ai_stale_model_versions(
     p_model TEXT,
     p_version TEXT
 ) RETURNS TABLE (id UUID, source_id TEXT)
-LANGUAGE plpgsql SECURITY DEFINER AS $fn$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = ai, public, pg_temp AS $fn$
 BEGIN
     RETURN QUERY
         SELECT e.id, e.source_id
