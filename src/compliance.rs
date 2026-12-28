@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Regulatory evidence assembly (ai DESIGN.md §5, AIFIRST-10).
+//! Regulatory evidence assembly (ai DESIGN.md §5).
 //!
 //! The platform already records everything an EU AI Act Annex-IV style review
 //! asks for: intended purpose (prompt + agent), model identity and region

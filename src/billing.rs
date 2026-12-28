@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Cost attribution and settlement (ai DESIGN.md §5, AIFIRST-9).
+//! Cost attribution and settlement (ai DESIGN.md §5).
 //!
 //! A run's charge is computed from its traces at close time and recorded in a
 //! per-env ledger keyed to the caller's billing account. Pricing is data

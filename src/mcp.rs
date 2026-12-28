@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Model Context Protocol egress (ai DESIGN.md §4.7, AIFIRST-3).
+//! Model Context Protocol egress (ai DESIGN.md §4.7).
 //!
 //! An external MCP server's tools become this platform's tools, with the same
 //! schema validation, rate limit, response cap, PII strip, and audit as a

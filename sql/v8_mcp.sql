@@ -3,7 +3,7 @@
 -- SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 -- SPDX-License-Identifier: Apache-2.0
 
--- ── AI-first programme: MCP egress (ai DESIGN.md §4.7, AIFIRST-3)
+-- ── AI-first programme: MCP egress (ai DESIGN.md §4.7)
 --
 -- External Model Context Protocol servers become tools. A tenant registers a
 -- server once and its tools are available to bound agents with the same

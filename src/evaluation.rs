@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Evaluation as a practice (ai DESIGN.md §4.10, AIFIRST-5).
+//! Evaluation as a practice (ai DESIGN.md §4.10).
 //!
 //! `ai.evaluations` scored cases by exact match or substring containment,
 //! which proves a prompt runs and cannot decide whether a change is safe to

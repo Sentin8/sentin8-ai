@@ -97,13 +97,13 @@ const SQL_3_AGENT_PLANE: &str = include_str!("../sql/v3_agent_plane.sql");
 /// `sys.vertical_migrations` and the runner skips a recorded version.
 const SQL_4_RESIDENCY: &str = include_str!("../sql/v4_residency.sql");
 /// v5 - cost attribution: `ai.price_book` + `ai.cost_ledger` (AI DESIGN.md
-/// §5, AIFIRST-9).
+/// §5).
 const SQL_5_COST: &str = include_str!("../sql/v5_cost.sql");
-/// v6 - evaluation metrics + baselines (ai DESIGN.md §4.10, AIFIRST-5).
+/// v6 - evaluation metrics + baselines (ai DESIGN.md §4.10).
 const SQL_6_EVALUATION: &str = include_str!("../sql/v6_evaluation.sql");
-/// v7 - long-term memory (ai DESIGN.md §4.11, AIFIRST-6).
+/// v7 - long-term memory (ai DESIGN.md §4.11).
 const SQL_7_MEMORY: &str = include_str!("../sql/v7_memory.sql");
-/// v8 - MCP servers + discovered tools (ai DESIGN.md §4.7, AIFIRST-3).
+/// v8 - MCP servers + discovered tools (ai DESIGN.md §4.7).
 const SQL_8_MCP: &str = include_str!("../sql/v8_mcp.sql");
 const SQL_9_RESPONSES: &str = include_str!("../sql/v9_responses.sql");
 
@@ -413,7 +413,7 @@ pub fn print(section: Option<String>) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod event_audit_tests {
-    //! AIFIRST-12: an event published with no consumer is a defect, not a
+    //! an event published with no consumer is a defect, not a
     //! feature. `sentin8:ai:turn:delta` was emitted into the void because the
     //! BFF's stream-family map had no `ai` arm, and nothing failed. These
     //! tests make the two halves of the contract checkable:

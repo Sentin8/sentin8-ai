@@ -994,7 +994,7 @@ async fn run_inference(
     // breach → 429; degrade/queue → response flag on the trace feature.
     let budget_enforcement = check_budget(&mut tx, env_id, &body.feature).await?;
 
-    // Cache lookup (exact match, AI-3) BEFORE the provider call. The key
+    // Cache lookup (exact match) BEFORE the provider call. The key
     // covers EVERYTHING that determines the response: env, model, messages,
     // sampling params (temperature/max_tokens), and the tool set - a
     // near-hit would return a response generated under different params.
@@ -1146,7 +1146,7 @@ async fn run_inference(
         )
         .await;
     }
-    // Audit journal (AI-3): the inference lands in `ai.audit_journal` with
+    // Audit journal the inference lands in `ai.audit_journal` with
     // `cache: "hit"|"miss"` - cache provenance must be auditable (a hit is a
     // replay of a previous generation, not a fresh one). Same-transaction
     // discipline is relaxed here by design: the journal is best-effort (an
@@ -1164,7 +1164,7 @@ async fn run_inference(
     Ok(Json(resp))
 }
 
-/// Best-effort audit journal row for an inference (AI-3): records the
+/// Best-effort audit journal row for an inference records the
 /// feature, model, and cache provenance (`cache: "hit"|"miss"` plus the
 /// prompt-hash key that produced it). Best-effort: an outage degrades to
 /// the trace row, never blocks the response.
@@ -2241,7 +2241,7 @@ pub async fn chat_stream(
                             "model": delta.model,
                             "input_tokens": delta.input_tokens,
                             "output_tokens": delta.output_tokens,
-                            // AI-1: consumers mark the sample approximate
+                            // consumers mark the sample approximate
                             // when the provider did not report usage.
                             "usage_estimated": delta.usage_estimated,
                             "latency_ms": latency_ms,
@@ -3054,7 +3054,7 @@ pub async fn internal_schedules_run(
     };
     let env_id = body.env_id;
     let mut tx = begin_tenant_tx(&state.pool, env_id.unwrap_or_default()).await?;
-    // Stale-index maintenance (AI-2): when the cron fires the
+    // Stale-index maintenance when the cron fires the
     // `model_migration` schedule the sweep re-enqueues embedding jobs for
     // rows whose `model_version` trails the registry-active version for
     // their model - the dual-read discriminator. Otherwise (freshness
@@ -3589,7 +3589,7 @@ pub async fn list_traces(
     ))
 }
 
-/// Resolve the registry-active model version for `(env, model)` (AI-2
+/// Resolve the registry-active model version for `(env, model)` (
 /// dual-write): rows written by a generation stamp this version; the
 /// Cron sweep re-enqueues rows that trail it. Falls back to `v1` when
 /// the env has no registry row (the default generation).
@@ -3607,7 +3607,7 @@ pub(crate) async fn registry_version_for(pool: &sqlx::PgPool, env_id: Uuid, mode
 }
 
 /// `GET /v1/compliance/ai-act` - assemble the Annex-IV style evidence pack
-/// (ai DESIGN.md §5, AIFIRST-10).
+/// (ai DESIGN.md §5).
 ///
 /// Every field is read from the live row that already governs behaviour, so
 /// the evidence cannot disagree with what the system did. A field with no
@@ -3824,7 +3824,7 @@ pub async fn ai_act_evidence(
     Ok(Json(pack))
 }
 
-// ── MCP server registration (ai DESIGN.md §4.7, AIFIRST-3) ────────────────
+// ── MCP server registration (ai DESIGN.md §4.7) ────────────────
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertMcpServerRequest {
@@ -4043,7 +4043,7 @@ pub async fn list_mcp_servers(
 }
 
 /// `GET /v1/a2a/agents/{name}/card` - the generated A2A Agent Card
-/// (ai DESIGN.md §4.13, AIFIRST-7).
+/// (ai DESIGN.md §4.13).
 ///
 /// Generated from the rows that govern execution (agent, prompt version,
 /// bound tools, policy), so the card cannot advertise a capability the agent

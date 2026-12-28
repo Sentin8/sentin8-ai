@@ -246,7 +246,7 @@ pub struct CompletionResponse {
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// AI-1: true when usage was estimated, not provider-reported.
+    /// true when usage was estimated, not provider-reported.
     #[serde(default)]
     pub usage_estimated: bool,
     /// Tool calls the model requested (empty when it answered directly).
@@ -284,7 +284,7 @@ pub struct StreamDelta {
     /// Token accounting - populated on the terminal frame.
     pub input_tokens: u64,
     pub output_tokens: u64,
-    /// AI-1: true when the accounting was ESTIMATED (synthesized terminal
+    /// true when the accounting was ESTIMATED (synthesized terminal
     /// frame or a char/4 heuristic) instead of reported by the provider -
     /// dashboards can mark the sample as approximate.
     #[serde(default)]
@@ -355,7 +355,7 @@ pub trait CompletionProvider: Send + Sync {
         false
     }
     /// Whether the adapter's SSE stream reports authoritative token usage
-    /// on the terminal frame (AI-1, ai DESIGN §10): `true` means the
+    /// on the terminal frame (ai DESIGN §10): `true` means the
     /// accounting is provider-reported; `false` means the terminal frame is
     /// synthesized (`usage_estimated: true`) and consumers treat the token
     /// counts as approximate.
@@ -622,7 +622,7 @@ impl CompletionProvider for OpenAiAdapter {
         true
     }
 
-    // AI-1: the OpenAI-family body sends `stream_options.include_usage` -
+    // the OpenAI-family body sends `stream_options.include_usage` -
     // a usage-bearing terminal frame (or `[DONE]`-flush of accumulated
     // accounting) closes the stream.
     fn reports_stream_usage(&self) -> bool {
@@ -778,7 +778,7 @@ struct SseLineStream {
     model: String,
     input_tokens: u64,
     output_tokens: u64,
-    // AI-1: whether a provider usage frame ever arrived (the [DONE]
+    // whether a provider usage frame ever arrived (the [DONE]
     // fallback terminal is `usage_estimated` when it never did).
     saw_usage: bool,
 }
@@ -912,7 +912,7 @@ async fn openai_stream(
                         model: sse.model.clone(),
                         input_tokens: sse.input_tokens,
                         output_tokens: sse.output_tokens,
-                        // AI-1: the [DONE] fallback synthesizes the terminal
+                        // the [DONE] fallback synthesizes the terminal
                         // from accumulated accounting - estimated when NO
                         // usage frame ever arrived.
                         usage_estimated: !sse.saw_usage,

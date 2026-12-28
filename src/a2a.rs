@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Agent-to-agent interop (ai DESIGN.md §4.12-§4.13, AIFIRST-7).
+//! Agent-to-agent interop (ai DESIGN.md §4.12-§4.13).
 //!
 //! Internal composition is a `sentin8:flow` step (`agent_turn`); the external
 //! boundary is an A2A HTTP+JSON facade. This module owns the parts both share:

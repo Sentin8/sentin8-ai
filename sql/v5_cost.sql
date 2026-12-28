@@ -3,7 +3,7 @@
 -- SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 -- SPDX-License-Identifier: Apache-2.0
 
--- ── AI-first programme: cost attribution (ai DESIGN.md §5, AIFIRST-9)
+-- ── AI-first programme: cost attribution (ai DESIGN.md §5)
 --
 -- `ai.traces` already carries tokens and a per-call `cost_usd`, so a report
 -- can be computed on demand. A LEDGER exists because a charge must be

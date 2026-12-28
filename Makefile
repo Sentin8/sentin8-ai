@@ -7,7 +7,7 @@
 #
 # Self-contained dev controls for THIS service. Sources the root .env for
 # fleet env, guarantees the dev infra, and uses an ABSOLUTE
-# (BINPATH-1) binary paths are enrollment-recorded (captain:binary:{type}).
+# binary paths are enrollment-recorded (captain:binary:{type}).
 SHELL := /bin/bash
 CARGO ?= cargo
 
@@ -61,7 +61,7 @@ if [ -f "$(GROUP)/catalog.json" ]; then \
 	export SENTIN8_CAPTAIN_CATALOG_PATHS="$${SENTIN8_CAPTAIN_CATALOG_PATHS:+$$SENTIN8_CAPTAIN_CATALOG_PATHS,}$(GROUP)/catalog.json"; \
 fi
 endef
-# Run-dir pinning (RS §4.5.1-2, PATHCONV-1): one runtime dir for the whole
+# Run-dir pinning (RS §4.5.1-2): one runtime dir for the whole
 # tree so a captain started in one repo and a CLI run in another resolve the
 # SAME control socket. ${XDG_RUNTIME_DIR}/sentin8 when the session provides
 # it, else {tree}/tmp/sentin8; logs go to the gitignored {tree}/logs.

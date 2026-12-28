@@ -3,7 +3,7 @@
 -- SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 -- SPDX-License-Identifier: Apache-2.0
 
--- ── AI-2: embedding model_version (dual-write/dual-read + re-embed sweep)
+-- ── embedding model_version (dual-write/dual-read + re-embed sweep)
 -- `model_version` discriminates embedding generations: the registry
 -- (`ai.embedding_registry`) pins the ACTIVE (model, dims) per env and
 -- carries the version; rows written by a given generation stamp the same

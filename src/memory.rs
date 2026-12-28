@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Sentin8:AI
 // SPDX-License-Identifier: Apache-2.0
 
-//! Long-term memory (ai DESIGN.md §4.11, AIFIRST-6).
+//! Long-term memory (ai DESIGN.md §4.11).
 //!
 //! A conversation summariser exists; recall across conversations does not, so
 //! the assistant meets every user fresh. Memory closes that gap.

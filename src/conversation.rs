@@ -1194,7 +1194,7 @@ pub async fn post_turn(
             .await
             .map_err(crate::handlers::err_db_pub)?;
 
-        // Cost attribution (ai DESIGN.md §5, AIFIRST-9). The charge is pinned
+        // Cost attribution (ai DESIGN.md §5). The charge is pinned
         // in the SAME transaction that closes the run, so a charge can never
         // outlive its run and a replayed close cannot double-bill
         // (`UNIQUE (env_id, run_id, model)`). Pricing is read from the price
@@ -1507,7 +1507,7 @@ async fn finalize_run(
     Ok(())
 }
 
-/// Record the run's charge in the cost ledger (ai DESIGN.md §5, AIFIRST-9).
+/// Record the run's charge in the cost ledger (ai DESIGN.md §5).
 ///
 /// Best-effort by design: a ledger write failure must not fail a run that has
 /// already succeeded. The trade-off is deliberate and asymmetric - a missing
