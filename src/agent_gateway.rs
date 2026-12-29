@@ -183,6 +183,10 @@ async fn dispatch_mcp(
     };
 
     // the MCP server URL is tenant-supplied; ride the egress guard.
+    // Validate the target eagerly: a literal interior address is refused
+    // before the connector (hardening §3.22.7).
+    sentin8::middleware::outbound_fetch::validate_target(url)
+        .map_err(|e| format!("mcp target refused: {e}"))?;
     let client = sentin8::middleware::outbound_fetch::apply_egress_guard(
         reqwest::Client::builder().timeout(std::time::Duration::from_millis(timeout_ms)),
     )

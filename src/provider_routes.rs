@@ -170,6 +170,24 @@ impl ProviderRouteCache {
         let credential_ref: String = row.get("credential_ref");
         let region: Option<String> = row.get("region");
         let models: serde_json::Value = row.get("models");
+        // `base_url` is tenant-supplied: validate the target eagerly so a
+        // literal interior address (for example https://127.0.0.1/...) is
+        // refused before the connector (hardening §3.22.7 - the guarded
+        // resolver is never consulted for a numeric host). The in-fleet
+        // `{service}.ops.sys.{domain}` form is a fleet hostname, not a
+        // literal, and passes.
+        if let Err(e) =
+            sentin8::middleware::outbound_fetch::validate_target(&base_url)
+        {
+            tracing::warn!(
+                %env_id,
+                provider,
+                base_url = %base_url,
+                error = %e,
+                "ai provider: base_url refused by the egress guard"
+            );
+            return None;
+        }
         crate::providers::build_route(
             provider,
             &base_url,
