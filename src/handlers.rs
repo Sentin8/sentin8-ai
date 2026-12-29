@@ -255,15 +255,18 @@ pub struct TargetEnvQuery {
 }
 
 /// Resolve the effective env_id: prefer `target_env_id` from query params
-/// (BFF proxy), fall back to the token's env_id.
+/// (BFF proxy), fall back to the token's env_id. A cross-env target must
+/// satisfy the shared authority rule (hardening §3.23.4).
 pub(crate) fn resolve_env_id(
     a: &auth::AuthContext,
     target_env_id: Option<&str>,
 ) -> Result<Uuid, (StatusCode, String)> {
     if let Some(tid) = target_env_id.filter(|s| !s.is_empty()) {
-        return tid
+        let parsed = tid
             .parse::<Uuid>()
-            .map_err(|_| err_bad("target_env_id must be a UUID"));
+            .map_err(|_| err_bad("target_env_id must be a UUID"))?;
+        a.authorize_target_env(parsed)?;
+        return Ok(parsed);
     }
     a.claims
         .env_id
