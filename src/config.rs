@@ -150,11 +150,26 @@ pub fn secrets_service_url() -> String {
     format!("https://secrets.ops.sys.{domain}")
 }
 
+/// The in-fleet certificate sentinel prefix (ai DESIGN.md §4.6): a
+/// `cert://` reference carries no bearer at all - the outbound `ai-proxy`
+/// workload certificate IS the identity on the in-fleet runtime edge.
+pub const CERT_CREDENTIAL_PREFIX: &str = "cert://";
+
+/// True when `credential_ref` is the in-fleet certificate sentinel.
+pub fn is_cert_credential_ref(credential_ref: &str) -> bool {
+    credential_ref.starts_with(CERT_CREDENTIAL_PREFIX)
+}
+
 /// Build the resolved [`crate::providers::ProviderCredential`] for a
 /// registry row's secret reference. Empty credential on failure (the call
 /// will 401 at the provider - logged at resolution time; the secret itself
-/// is never logged).
+/// is never logged). A `cert://` reference is the in-fleet edge sentinel:
+/// no secret is resolved and no warning is logged, because the call
+/// authenticates by the `ai-proxy` client certificate.
 pub async fn credential_for(credential_ref: &str) -> crate::providers::ProviderCredential {
+    if is_cert_credential_ref(credential_ref) {
+        return crate::providers::ProviderCredential::Bearer(String::new());
+    }
     match credential_from_ref(credential_ref).await {
         Some(secret) => match secret.into_string() {
             Ok(key) => crate::providers::ProviderCredential::Bearer(key),

@@ -635,10 +635,17 @@ async fn parse_openai_chat(
     req: &CompletionRequest,
 ) -> Result<CompletionResponse, ProviderError> {
     let status = resp.status();
-    let payload: serde_json::Value = resp.json().await.map_err(|e| ProviderError::Transient {
+    // Read the body as TEXT first so a non-JSON error body (a provider that
+    // answers 422/401 with a plain message) is classified by its STATUS -
+    // Terminal 4xx / Transient 5xx - instead of becoming a bogus "unreadable
+    // response" 502.
+    let raw = resp.text().await.map_err(|e| ProviderError::Transient {
         provider: "openai".into(),
         message: format!("unreadable response: {e}"),
     })?;
+    let payload: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| {
+        serde_json::json!({ "error": { "message": raw.trim().to_string() } })
+    });
     if !status.is_success() {
         let message = payload
             .get("error")
@@ -1002,11 +1009,16 @@ impl EmbeddingProvider for OpenAiAdapter {
                 message: e.to_string(),
             })?;
         let status = resp.status();
-        let payload: serde_json::Value =
-            resp.json().await.map_err(|e| ProviderError::Transient {
-                provider: "openai".into(),
-                message: format!("unreadable response: {e}"),
-            })?;
+        // Read the body as TEXT first so a non-JSON provider error body is
+        // classified by its STATUS (Terminal 4xx / Transient 5xx) instead of
+        // becoming a bogus "unreadable response" 502.
+        let raw = resp.text().await.map_err(|e| ProviderError::Transient {
+            provider: "openai".into(),
+            message: format!("unreadable response: {e}"),
+        })?;
+        let payload: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| {
+            serde_json::json!({ "error": { "message": raw.trim().to_string() } })
+        });
         if !status.is_success() {
             let message = payload
                 .get("error")
@@ -1215,11 +1227,16 @@ impl CompletionProvider for AnthropicAdapter {
                 message: e.to_string(),
             })?;
         let status = resp.status();
-        let payload: serde_json::Value =
-            resp.json().await.map_err(|e| ProviderError::Transient {
-                provider: "anthropic".into(),
-                message: format!("unreadable response: {e}"),
-            })?;
+        // Read the body as TEXT first so a non-JSON provider error body is
+        // classified by its STATUS (Terminal 4xx / Transient 5xx) instead of
+        // becoming a bogus "unreadable response" 502.
+        let raw = resp.text().await.map_err(|e| ProviderError::Transient {
+            provider: "anthropic".into(),
+            message: format!("unreadable response: {e}"),
+        })?;
+        let payload: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| {
+            serde_json::json!({ "error": { "message": raw.trim().to_string() } })
+        });
         if !status.is_success() {
             let message = payload
                 .get("error")
@@ -1344,11 +1361,16 @@ impl EmbeddingProvider for OllamaCloudAdapter {
                 message: e.to_string(),
             })?;
         let status = resp.status();
-        let payload: serde_json::Value =
-            resp.json().await.map_err(|e| ProviderError::Transient {
-                provider: "ollama".into(),
-                message: format!("unreadable response: {e}"),
-            })?;
+        // Read the body as TEXT first so a non-JSON provider error body is
+        // classified by its STATUS (Terminal 4xx / Transient 5xx) instead of
+        // becoming a bogus "unreadable response" 502.
+        let raw = resp.text().await.map_err(|e| ProviderError::Transient {
+            provider: "ollama".into(),
+            message: format!("unreadable response: {e}"),
+        })?;
+        let payload: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| {
+            serde_json::json!({ "error": { "message": raw.trim().to_string() } })
+        });
         if !status.is_success() {
             let message = payload
                 .get("error")
@@ -1602,6 +1624,21 @@ impl ProviderRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A provider's 4xx error body is Terminal (not retried), a 5xx/429 is
+    /// Transient. A plain-text body (Sentin8:Infer's "no active embedding
+    /// model") must classify by its HTTP status, not become a bogus 502.
+    #[test]
+    fn provider_status_classification_is_by_status_code() {
+        let e422 = classify_status("openai", 422, "no active embedding model");
+        assert!(matches!(e422, ProviderError::Terminal { .. }), "422 must be terminal");
+        assert!(!e422.is_retryable());
+        let e502 = classify_status("openai", 502, "bad gateway");
+        assert!(matches!(e502, ProviderError::Transient { .. }), "502 must be transient");
+        assert!(e502.is_retryable());
+        let e429 = classify_status("infer", 429, "busy");
+        assert!(matches!(e429, ProviderError::Transient { .. }), "429 must be transient");
+    }
 
     /// Ordering invariant: OpenAI `data[i]` corresponds to `input[i]` -
     /// the adapter must return vectors in input order.

@@ -34,7 +34,16 @@ pub async fn build_state(
 
     // Seed the platform default eagerly so the first request in a fresh env
     // does not pay two lookups, and so `/v1/health` can report readiness.
-    if let Some(platform_env) = sentin8_system_env_id_opt(&core.pool).await {
+    // The platform env id is the fixed `SYSTEM_ENV_ID` identity constant
+    // (the `sys/ops` platform environment) - no sys.environments read is
+    // needed (and AI holds no grant on that table).
+    {
+        let platform_env = sentin8::config::SYSTEM_ENV_ID;
+        // The fleet's own runtime is the out-of-the-box provider (ai
+        // DESIGN.md §4.5): ensure the platform `infer` row exists before
+        // resolving routes so `infer/<model>` works for every tenant with
+        // no per-env configuration.
+        seed_platform_infer_provider(&core.pool, platform_env).await;
         for provider in ["openai", "anthropic", "ollama", "infer"] {
             let _ = route_cache
                 .resolve(&core.pool, platform_env, provider)
@@ -205,36 +214,60 @@ pub async fn build_state(
     Ok(state)
 }
 
-/// The platform system env (sys/ops) owns the DEFAULT provider routes - an
-/// env without its own provider row falls back to it. Returns `None` when
-/// bootstrap has not yet applied (boot proceeds with an empty default).
-async fn sentin8_system_env_id_opt(pool: &sqlx::PgPool) -> Option<uuid::Uuid> {
-    match sqlx::query_scalar(
-        "SELECT e.id FROM sys.environments e \
-         JOIN sys.organizations o ON o.id = e.org_id \
-         WHERE o.slug = 'sys' AND e.slug = 'ops' LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await
-    {
-        Ok(id) => id,
-        // A real SQL failure must be LOUD, not silently treated as
-        // "bootstrap not applied" (the old `.ok` swallowed the
-        // wrong-column error and mislabeled it as a missing env).
+/// Ensure the platform (`sys/ops`) `infer` provider row exists (ai DESIGN.md
+/// §4.5). The fleet's own runtime is the out-of-the-box provider: a tenant
+/// with no `ai.providers` row still resolves `infer/<model>` through it.
+///
+/// Idempotent and non-destructive: an existing row (operator-edited or
+/// already seeded) is never overwritten; a SQL failure logs a warning and
+/// never aborts boot. The base URL is derived from `SENTIN8_DOMAIN`
+/// (`https://infer.ops.sys.<domain>`), never a literal. The credential is
+/// the in-fleet `cert://in-fleet` sentinel: the `ai-proxy` certificate is
+/// the edge identity (no bearer secret exists to resolve).
+async fn seed_platform_infer_provider(pool: &sqlx::PgPool, platform_env: uuid::Uuid) {
+    let base_url = sentin8::config::Sentin8Config::from_env()
+        .platform_domain("sentin8:infer");
+    let base_url = format!("https://{base_url}");
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
         Err(e) => {
-            tracing::error!(error = %e, "sys/ops env lookup failed - no platform provider default");
-            None
+            tracing::warn!(error = %e, "infer provider seed: could not begin transaction");
+            return;
+        }
+    };
+    // ai.providers is FORCE ROW LEVEL SECURITY - the seed writes under the
+    // platform env's own tenant context on the same transaction.
+    if let Err(e) = sqlx::query("SELECT sentin8_set_tenant_context($1)")
+        .bind(platform_env)
+        .execute(&mut *tx)
+        .await
+    {
+        tracing::warn!(error = %e, "infer provider seed: tenant context failed");
+        return;
+    }
+    let result = sqlx::query(
+        r#"INSERT INTO ai.providers
+              (provider, base_url, credential_ref, models, region, status, env_id)
+           VALUES ('infer', $1, $2, '[]', 'global', 'active', $3)
+           ON CONFLICT (env_id, provider) DO NOTHING"#,
+    )
+    .bind(&base_url)
+    .bind(crate::config::CERT_CREDENTIAL_PREFIX.to_string() + "in-fleet")
+    .bind(platform_env)
+    .execute(&mut *tx)
+    .await;
+    match result {
+        Ok(done) => {
+            if done.rows_affected() > 0 {
+                tracing::info!(base_url = %base_url, "ai: seeded the platform infer provider default");
+            }
+            let _ = tx.commit().await;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "infer provider seed: upsert failed (platform default not created)");
+            let _ = tx.rollback().await;
         }
     }
-}
-
-/// The platform system env, with the nil-UUID fallback used by callers that
-/// need a value (never for provider routing).
-async fn sentin8_system_env_id(pool: &sqlx::PgPool) -> uuid::Uuid {
-    sentin8_system_env_id_opt(pool).await.unwrap_or_else(|| {
-        tracing::warn!("sys/ops env not found - using nil env");
-        uuid::Uuid::nil()
-    })
 }
 
 /// The shared provider HTTP client.

@@ -42,15 +42,12 @@ struct Entry {
 /// Per-env provider route cache.
 pub struct ProviderRouteCache {
     entries: std::sync::RwLock<HashMap<(Uuid, String), Entry>>,
-    /// Platform (sys/ops) env id - resolved lazily and cached.
-    platform_env: std::sync::OnceLock<Uuid>,
 }
 
 impl Default for ProviderRouteCache {
     fn default() -> Self {
         Self {
             entries: std::sync::RwLock::new(HashMap::new()),
-            platform_env: std::sync::OnceLock::new(),
         }
     }
 }
@@ -58,6 +55,11 @@ impl Default for ProviderRouteCache {
 impl ProviderRouteCache {
     /// Resolve the route for `provider` in `env_id`. `None` when neither the
     /// env nor the platform has an active row for that provider.
+    ///
+    /// The platform default is the fixed `SYSTEM_ENV_ID` (`sys/ops`)
+    /// identity - the canonical platform environment constant, so no
+    /// `sys.environments` read is needed (AI holds no grant on that table,
+    /// and it is FORCE RLS).
     pub async fn resolve(
         &self,
         pool: &sqlx::PgPool,
@@ -71,10 +73,9 @@ impl ProviderRouteCache {
         // Env row first, then the platform default.
         let mut route = self.load(pool, env_id, provider).await;
         if route.is_none() {
-            if let Some(platform) = self.platform_env(pool).await {
-                if platform != env_id {
-                    route = self.load(pool, platform, provider).await;
-                }
+            let platform = sentin8::config::SYSTEM_ENV_ID;
+            if platform != env_id {
+                route = self.load(pool, platform, provider).await;
             }
         }
         let route = route?;
@@ -116,26 +117,6 @@ impl ProviderRouteCache {
                 loaded_at: Instant::now(),
             },
         );
-    }
-
-    /// Resolve (and cache) the platform `sys/ops` env id.
-    async fn platform_env(&self, pool: &sqlx::PgPool) -> Option<Uuid> {
-        if let Some(id) = self.platform_env.get() {
-            return Some(*id);
-        }
-        let id: Option<Uuid> = sqlx::query_scalar(
-            "SELECT e.id FROM sys.environments e \
-               JOIN sys.organizations o ON o.id = e.org_id \
-              WHERE o.slug = 'sys' AND e.slug = 'ops' LIMIT 1",
-        )
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-        if let Some(id) = id {
-            let _ = self.platform_env.set(id);
-        }
-        id
     }
 
     /// Load one provider row and build its adapter. Credential resolution is

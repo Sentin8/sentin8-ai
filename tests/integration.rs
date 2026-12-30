@@ -879,3 +879,31 @@ async fn tenant_reads_require_the_rls_context() {
     assert_eq!(scoped, 1, "the tenant-scoped read must see its own row");
     tx.commit().await.unwrap();
 }
+
+// ── In-fleet provider credential sentinel (ai DESIGN.md §4.6) ────────────
+
+#[test]
+fn cert_credential_ref_is_detected_without_a_secret_lookup() {
+    use sentin8_ai_server::config::{is_cert_credential_ref, CERT_CREDENTIAL_PREFIX};
+    assert_eq!(CERT_CREDENTIAL_PREFIX, "cert://");
+    assert!(is_cert_credential_ref("cert://in-fleet"));
+    assert!(!is_cert_credential_ref("secrets://ai/openai"));
+    assert!(!is_cert_credential_ref("env://openai"));
+    assert!(!is_cert_credential_ref("file:///var/key"));
+}
+
+#[test]
+fn cert_credential_resolves_to_an_empty_bearer_without_a_secret() {
+    use sentin8_ai_server::providers::ProviderCredential;
+    // A cert:// ref needs no secret store - the ai-proxy certificate is the
+    // identity on the in-flight edge. The resolver must not fail or warn.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let cred = rt.block_on(sentin8_ai_server::config::credential_for("cert://in-fleet"));
+    match cred {
+        ProviderCredential::Bearer(token) => assert!(token.is_empty()),
+        ProviderCredential::ApiKeyHeader(_) => panic!("cert:// must map to a bearer sentinel"),
+    }
+}
