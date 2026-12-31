@@ -1751,6 +1751,16 @@ graph LR
     `cert://in-fleet`, `region = 'global'`), so every tenant resolves
     `infer/<model>` with no per-env configuration; an existing row is never
     overwritten by the seed.
+18. **The RLS subject is `holding_subject()`, never `claims.sub`.** Holder-scoped
+    policies (`ai.conversations` and its children, `ai.memories`) match
+    `owner_sub = sentin8_current_subject_id()`, and the handlers bind
+    `owner_sub` to `AuthContext::holding_subject()`. Under a delegated (BFF)
+    token `claims.sub` is the delegating service while `act.sub` is the real
+    user, so stamping the context from `claims.sub` makes the policy reject
+    the row the handler just wrote ("new row violates row-level security
+    policy for table conversations") - the defect the agent-driven journey
+    surfaced on a delegated operator token. Both sides now read the one
+    `holding_subject()` value; on a plain user token they are identical.
 
 
 **Cross-env tenancy (hardening §3.23.4).** A caller-supplied `target_env_id`

@@ -742,7 +742,11 @@ pub async fn post_turn(
                       ORDER BY created_at DESC LIMIT 50",
                 )
                 .bind(env_id)
-                .bind(a.claims.sub.as_str())
+                // Holder-scoped: the SAME subject the retrieval scope below
+                // uses (holding_subject) - `claims.sub` is the delegating
+                // service on a delegated token, so reading with it would
+                // hide every memory the caller actually owns.
+                .bind(a.holding_subject())
                 .fetch_all(&mut *tx)
                 .await
                 .unwrap_or_default();

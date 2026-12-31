@@ -139,10 +139,18 @@ pub(crate) async fn begin_agent_tx(
     env_id: Uuid,
     a: &auth::AuthContext,
 ) -> Result<sqlx::Transaction<'static, sqlx::Postgres>, (StatusCode, String)> {
+    // The RLS subject MUST be `holding_subject()`, the same value the
+    // holder-scoped tables bind to `owner_sub` (ai DESIGN.md §3, §5).
+    // `claims.sub` is the delegating service on a delegated (BFF) token, so
+    // stamping it there makes every `owner_sub = sentin8_current_subject_id()`
+    // policy reject the row the handler just wrote with holding_subject()
+    // ("new row violates row-level security policy for table conversations").
+    // On a plain user token the two are identical.
+    let subject = a.holding_subject();
     begin_tenant_tx_as(
         pool,
         env_id,
-        Some(a.claims.sub.as_str()),
+        Some(subject.as_str()),
         is_env_admin(&a.claims.scope),
     )
     .await
